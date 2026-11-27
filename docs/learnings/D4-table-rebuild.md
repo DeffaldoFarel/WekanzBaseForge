@@ -116,11 +116,12 @@ manapun → ROLLBACK → tabel lama utuh. Migrasi yang aman = migrasi yang
 atomik.
 
 ### Aha! #3 — Konversi tipe itu penuh jebakan kecil
-`CAST(42 AS TEXT)` menghasilkan `"42.0"` bukan `"42"` — karena SQLite
-menyimpan number sebagai REAL. Detail kecil seperti ini bisa merusak
-data di produksi (bayangkan semua ID berubah jadi "123.0"!). Solusinya
-`printf('%g', ...)`. Pelajaran: konversi tipe harus diuji dengan nilai
-nyata, bukan diasumsikan.
+SQLite menyimpan field `number` sebagai `REAL` dan dapat menampilkan
+angka bulat sebagai `"42.0"`. Saat rebuild mengubah `number` menjadi
+`text`, server memformat nilai yang tersimpan dengan `String()` dari
+JavaScript. Hasilnya bisa dibaca kembali sebagai angka yang sama,
+misalnya `42` menjadi `"42"` dan `1234567.89` menjadi `"1234567.89"`.
+Nilai `NULL` tetap disalin sebagai `NULL`.
 
 ### Aha! #4 — Index itu "milik tabel", bukan "milik skema"
 Saat DROP TABLE, index ikut hilang — jadi setelah rebuild kita harus

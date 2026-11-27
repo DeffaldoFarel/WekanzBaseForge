@@ -33,6 +33,7 @@ interface SchemaTabProps {
   fieldsDraft: FieldDef[];
   indexesDraft: IndexDef[];
   schemaSaving: boolean;
+  saveDisabled: boolean;
   schemaError: string;
   onFieldsChange: (fields: FieldDef[]) => void;
   onIndexesChange: (indexes: IndexDef[]) => void;
@@ -48,6 +49,7 @@ export function SchemaTab({
   fieldsDraft,
   indexesDraft,
   schemaSaving,
+  saveDisabled,
   schemaError,
   onFieldsChange,
   onIndexesChange,
@@ -129,7 +131,7 @@ export function SchemaTab({
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Field</span>
               </Button>
-              <Button type="button" onClick={onSaveSchema} disabled={schemaSaving} className="gap-1.5">
+              <Button type="button" onClick={onSaveSchema} disabled={schemaSaving || saveDisabled} className="gap-1.5">
                 <Save className="w-4 h-4" />
                 <span>{schemaSaving ? "Saving Schema…" : "Save Schema Changes"}</span>
               </Button>
@@ -249,7 +251,7 @@ export function SchemaTab({
               <Plus className="w-3.5 h-3.5" />
               <span>Add Field</span>
             </Button>
-            <Button type="button" onClick={onSaveSchema} disabled={schemaSaving} className="gap-1.5">
+            <Button type="button" onClick={onSaveSchema} disabled={schemaSaving || saveDisabled} className="gap-1.5">
               <Save className="w-4 h-4" />
               <span>{schemaSaving ? "Saving Schema…" : "Save Schema Changes"}</span>
             </Button>

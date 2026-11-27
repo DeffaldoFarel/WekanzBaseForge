@@ -21,6 +21,7 @@ import { createDatabaseRouter } from '../src/api/databaseRoutes.js';
 import { createPublicRouter } from '../src/api/publicRoutes.js';
 import { collectRuleFieldNames } from '../src/core/rules.js';
 import { validateCollectionBody } from '../src/core/schema.js';
+import { advanceStudioSchemaAfterRulesSave, buildStudioSchemaEdit } from '../../dashboard/lib/schemaEdit';
 
 const TEST_DATA_DIR = path.resolve('../data/ops4-test');
 const ADMIN_EMAIL = 'ops4@test.local';
@@ -310,6 +311,44 @@ describe('Ops-4 B2: PATCH tidak boleh diam-diam membuang rules', () => {
     );
     const col = (list.data.collections ?? []).find((c: any) => c.name === 'nested_rules');
     assert.equal(col.rules.viewRule, OWNER_RULE, 'viewRule harus tersimpan lewat jalur resmi');
+  });
+
+  test('saving rules advances the matching Studio draft and preserves conflicts with external schema edits', async () => {
+    const collections = `/api/admin/projects/${projectId}/collections`;
+    const name = 'studio_rules_revision';
+    const collection = `${collections}/${name}`;
+    const created = await http('POST', collections, { name, fields: [{ name: 'title', type: 'text' }] }, adminToken);
+    assert.equal(created.status, 201);
+    const baseline = created.data.collection;
+    const fields = [...baseline.fields, { name: 'draft_note', type: 'text' }];
+    const indexes = [{ name: 'idx_studio_note', fields: ['draft_note'] }];
+
+    const rules = await http('PATCH', `${collection}/rules`, { listRule: '' }, adminToken);
+    assert.equal(rules.status, 200);
+    assert.equal(rules.data.previousSchemaVersion, baseline.schemaVersion);
+    assert.equal(rules.data.schemaVersion, baseline.schemaVersion + 1);
+    const advanced = advanceStudioSchemaAfterRulesSave(baseline, rules.data);
+    const saved = await http('PUT', collection, buildStudioSchemaEdit(advanced, fields, indexes), adminToken);
+    assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    assert.deepEqual(saved.data.collection.fields, fields);
+    assert.deepEqual(saved.data.collection.indexes, indexes);
+    assert.equal(saved.data.collection.rules.listRule, '');
+
+    const stale = saved.data.collection;
+    const externalFields = [...fields, { name: 'external_note', type: 'text' }];
+    const external = await http('PATCH', collection, { fields: externalFields, expectedSchemaVersion: stale.schemaVersion }, adminToken);
+    assert.equal(external.status, 200);
+    const nextRules = await http('PATCH', `${collection}/rules`, { viewRule: '' }, adminToken);
+    assert.equal(nextRules.status, 200);
+    assert.equal(nextRules.data.previousSchemaVersion, external.data.schemaVersion);
+    const stillStale = advanceStudioSchemaAfterRulesSave(stale, nextRules.data);
+    assert.strictEqual(stillStale, stale);
+    const conflict = await http('PUT', collection, buildStudioSchemaEdit(stillStale, fields, indexes), adminToken);
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.data.error.code, 'SCHEMA_VERSION_CONFLICT');
+    const current = await http('GET', collection, undefined, adminToken);
+    assert.deepEqual(current.data.collection.fields, externalFields);
+    assert.equal(current.data.collection.rules.viewRule, '');
   });
 });
 

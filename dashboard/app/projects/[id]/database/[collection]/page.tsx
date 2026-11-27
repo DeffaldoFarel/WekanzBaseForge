@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { buildStudioSchemaEdit, studioSchemaSaveErrorMessage } from "@/lib/schemaEdit";
+import { advanceStudioSchemaAfterRulesSave, buildStudioSchemaEdit, studioSchemaSaveErrorMessage } from "@/lib/schemaEdit";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -439,12 +439,16 @@ export default function AdvancedDatabaseStudioPage() {
   }
 
   async function handleSaveRules() {
-    if (!rulesDraft) return;
+    if (!rulesDraft || rulesSaving || schemaSaving) return;
+    const baseline = collection;
     setRulesSaving(true);
     setRulesError("");
     try {
       const saved = await updateRules(projectId, collectionName, rulesDraft);
-      setRules(saved);
+      setRules(saved.rules);
+      setCollection((current) => current && current === baseline
+        ? advanceStudioSchemaAfterRulesSave(current, saved)
+        : current);
       toasts.success("API Rules updated successfully!");
     } catch (e) {
       setRulesError(e instanceof Error ? e.message : "Failed to save rules");
@@ -454,13 +458,12 @@ export default function AdvancedDatabaseStudioPage() {
   }
 
   async function handleSaveSchema() {
-    if (!collection) return;
+    if (!collection || schemaSaving || rulesSaving) return;
     setSchemaSaving(true);
     setSchemaError("");
     try {
       const validFields = fieldsDraft.filter((f) => f.name.trim().length > 0);
-      // Pair the CAS token with the same collection snapshot that initialized
-      // this draft. Never refresh the version while retaining old fields.
+      // Submit the schema version paired with this draft's fields and indexes.
       const updated = await rebuildCollectionSchema(
         projectId,
         collectionName,
@@ -694,6 +697,7 @@ export default function AdvancedDatabaseStudioPage() {
               fieldsDraft={fieldsDraft}
               indexesDraft={indexesDraft}
               schemaSaving={schemaSaving}
+              saveDisabled={rulesSaving}
               schemaError={schemaError}
               onFieldsChange={setFieldsDraft}
               onIndexesChange={setIndexesDraft}
@@ -706,6 +710,7 @@ export default function AdvancedDatabaseStudioPage() {
             <RulesTab
               rulesDraft={rulesDraft}
               rulesSaving={rulesSaving}
+              saveDisabled={schemaSaving}
               rulesError={rulesError}
               rulesLoadError={rulesLoadError}
               onRetryLoad={loadRules}

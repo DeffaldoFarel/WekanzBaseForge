@@ -27,6 +27,7 @@ const RULE_FIELDS = [
 interface RulesTabProps {
   rulesDraft: Rules | null;
   rulesSaving: boolean;
+  saveDisabled: boolean;
   rulesError: string;
   /** Kegagalan MEMUAT rules — editor tidak boleh dirender sama sekali. */
   rulesLoadError?: string;
@@ -38,6 +39,7 @@ interface RulesTabProps {
 export function RulesTab({
   rulesDraft,
   rulesSaving,
+  saveDisabled,
   rulesError,
   rulesLoadError,
   onRetryLoad,
@@ -153,7 +155,7 @@ export function RulesTab({
       </div>
 
       <div className="mt-6 flex justify-end">
-        <Button onClick={onSaveRules} disabled={rulesSaving}>
+        <Button onClick={onSaveRules} disabled={rulesSaving || saveDisabled}>
           {rulesSaving ? "Saving Rules…" : "Save API Rules Changes"}
         </Button>
       </div>

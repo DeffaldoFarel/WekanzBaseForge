@@ -121,7 +121,7 @@ function importCollectionInternal(
   const mode = options.mode ?? 'create';
   const name = data.collection.name;
   const existing = getCollectionByName(db, name);
-  // Raw INSERT OR REPLACE bypasses both source and target validation.
+  // Raw import writes bypass both source and target validation.
   // Refuse import before any destructive replace until an atomic importer
   // can preserve these constraints.
   const incomingOptIn = data.collection.fields.some(field => field.options &&
@@ -174,7 +174,7 @@ function importCollectionInternal(
   let skipped = 0;
   if (meta.type === 'base' && Array.isArray(data.records)) {
     const fieldMap = new Map(meta.fields.map((f) => [f.name, f]));
-    const insertSql = buildUpsertSql(name, meta);
+    const insertSql = buildUpsertSql(meta, mode);
 
     for (const rec of data.records) {
       try {
@@ -226,9 +226,15 @@ function placeholders(n: number): string {
   return Array.from({ length: n }, () => '?').join(', ');
 }
 
-function buildUpsertSql(name: string, meta: CollectionMeta): string {
-  // Upsert by id (INSERT OR REPLACE — record dengan id sama ditimpa)
-  return `INSERT OR REPLACE INTO "${name}" (%COLUMNS%) VALUES (%PLACEHOLDERS%)`;
+function buildUpsertSql(meta: CollectionMeta, mode: ImportOptions['mode']): string {
+  const values = `INTO "${meta.name}" (%COLUMNS%) VALUES (%PLACEHOLDERS%)`;
+  if (mode !== 'merge') return `INSERT OR REPLACE ${values}`;
+
+  // Copy the complete candidate, including defaults for omitted columns, to
+  // preserve whole-row import semantics. Any non-ID conflict skips this row.
+  const columns = ['created', 'updated', ...meta.fields.map(field => field.name)];
+  const assignments = columns.map(name => `"${name}" = excluded."${name}"`).join(', ');
+  return `INSERT OR ABORT ${values} ON CONFLICT("id") DO UPDATE SET ${assignments}`;
 }
 
 function serializeImportRecord(

@@ -740,16 +740,21 @@ export async function getRules(projectId: string, collection: string): Promise<C
   return res.rules;
 }
 
+export interface RulesUpdateResult {
+  rules: CollectionRules;
+  previousSchemaVersion?: number;
+  schemaVersion?: number;
+}
+
 export async function updateRules(
   projectId: string,
   collection: string,
   rules: Partial<CollectionRules>
-): Promise<CollectionRules> {
-  const res = await request<{ rules: CollectionRules }>(
+): Promise<RulesUpdateResult> {
+  return request<RulesUpdateResult>(
     `/api/admin/projects/${projectId}/collections/${collection}/rules`,
     { method: 'PATCH', body: JSON.stringify(rules) }
   );
-  return res.rules;
 }
 
 // ════════════════════════════════════════════════════════════════════════════

@@ -292,7 +292,11 @@ export function createUserAdminRouter(): Router {
         }
       }
       const meta = updateCollectionRules(db, req.params.name, rules);
-      res.json({ rules: meta.rules });
+      res.json({
+        rules: meta.rules,
+        previousSchemaVersion: meta.previousSchemaVersion,
+        schemaVersion: meta.schemaVersion,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Internal error';
       res.status(400).json({ error: { code: 'BAD_REQUEST', message } });

@@ -4,11 +4,6 @@ import { ClientResponseError, type RequestOptions } from '../types.js';
 export abstract class BaseService {
   protected client: BaseForge;
 
-  // M37: Singleton refresh lock — mencegah multiple simultaneous refresh
-  // saat banyak request 401 pada saat yang sama. Hanya SATU refresh POST
-  // yang berjalan; request lain menunggu lalu pakai token hasil refresh.
-  private static refreshPromise: Promise<boolean> | null = null;
-
   constructor(client: BaseForge) {
     this.client = client;
   }
@@ -18,7 +13,7 @@ export abstract class BaseService {
    *
    * Flow:
    *   1. Request → 401 (token expired)
-   *   2. Kalau ada refreshToken → singleton refresh (satu POST untuk semua)
+   *   2. Kalau ada refreshToken → satu refresh POST untuk sesi ini
    *   3. Token baru tersimpan di authStore
    *   4. Retry original request dengan token baru
    *   5. Kalau refresh gagal → clear authStore → throw SESSION_EXPIRED
@@ -26,32 +21,22 @@ export abstract class BaseService {
    * Kalau request INI adalah refresh endpoint → jangan auto-refresh
    * (mencegah infinite loop).
    */
-  private async tryRefreshToken(originalPath: string): Promise<boolean> {
-    const refreshToken = this.client.authStore.refreshToken;
+  private async tryRefreshToken(): Promise<boolean> {
+    const { authStore, baseUrl, projectId } = this.client;
+    const refreshToken = authStore.refreshToken;
     if (!refreshToken) return false;
 
-    // Jangan auto-refresh kalau request INI adalah refresh endpoint
-    if (originalPath.includes('/auth/refresh')) return false;
-
-    // Singleton lock: kalau refresh sudah berjalan, tunggu hasilnya
-    if (BaseService.refreshPromise) {
-      return BaseService.refreshPromise;
-    }
-
-    BaseService.refreshPromise = (async () => {
-      try {
-        const res = await this.client.auth.refresh();
-        return !!res?.accessToken;
-      } catch {
-        // Refresh gagal → clear store (user harus login ulang)
-        this.client.authStore.clear();
-        return false;
-      } finally {
-        BaseService.refreshPromise = null;
+    const isCurrentConnection = () => this.client.authStore === authStore &&
+      this.client.baseUrl === baseUrl && this.client.projectId === projectId;
+    try {
+      const res = await this.client.auth.refresh();
+      return isCurrentConnection() && !!res?.accessToken && authStore.token === res.accessToken;
+    } catch {
+      if (isCurrentConnection() && authStore.refreshToken === refreshToken) {
+        authStore.clear();
       }
-    })();
-
-    return BaseService.refreshPromise;
+      return false;
+    }
   }
 
   /**
@@ -136,7 +121,7 @@ export abstract class BaseService {
       // (biarkan error asli dari server diteruskan — bukan SESSION_EXPIRED)
       const isRefreshEndpoint = path.includes('/auth/refresh');
       if (!isRefreshEndpoint) {
-        const refreshed = await this.tryRefreshToken(path);
+        const refreshed = await this.tryRefreshToken();
         if (refreshed) {
           // Token baru tersimpan → retry original request (dengan token baru)
           return this.requestWithRetry<T>(path, options, true);

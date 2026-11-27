@@ -760,11 +760,13 @@ export function isAuthCollection(meta: CollectionMeta): boolean {
 // ─── M11: UPDATE RULES — kebijakan keamanan adalah data, jadi bisa diubah ───
 // Tanpa menyentuh tabel asli — rules hidup di meta, dievaluasi saat request.
 
+type UpdatedCollectionRules = CollectionMeta & { previousSchemaVersion?: number };
+
 export function updateCollectionRules(
   db: DatabaseSync,
   name: string,
   rules: Partial<CollectionRules>
-): CollectionMeta {
+): UpdatedCollectionRules {
   return withCashflowWriteLock(db, () => updateCollectionRulesLocked(db, name, rules));
 }
 
@@ -772,7 +774,7 @@ function updateCollectionRulesLocked(
   db: DatabaseSync,
   name: string,
   rules: Partial<CollectionRules>
-): CollectionMeta {
+): UpdatedCollectionRules {
   const existing = getCollectionByName(db, name);
   if (!existing) {
     throw new Error(`Collection '${name}' not found`);
@@ -795,7 +797,7 @@ function updateCollectionRulesLocked(
   // D5: catat migrasi
   recordMigration(db, name, 'update_rules', { rules: merged });
 
-  return getCollectionByName(db, name)!;
+  return { ...getCollectionByName(db, name)!, previousSchemaVersion: existing.schemaVersion };
 }
 
 // ─── D4: REBUILD COLLECTION — ubah skema tanpa kehilangan data ──────────────
@@ -899,45 +901,62 @@ function rebuildCollectionLocked(
     // ── 2. Copy data dari tabel lama ──
     // Bangun daftar kolom untuk SELECT dengan transformasi tipe bila perlu
     const selectCols: string[] = ['id', 'created', 'updated'];
+    const numberToText = new Set<string>();
     for (const field of commonFields) {
-      if (typeChanged.has(field.name)) {
-        // Tipe berubah → konversi nilai saat copy.
-        // Untuk number→text: printf('%g') menghilangkan trailing zero
-        // (CAST biasa menghasilkan "42.0", kita ingin "42").
-        const newType = typeChanged.get(field.name);
-        if (newType === 'text' && field.type === 'number') {
-          selectCols.push(`printf('%g', "${field.name}") AS "${field.name}"`);
-        } else {
-          const targetSqlType = newType === 'number' ? 'REAL' : 'TEXT';
-          selectCols.push(`CAST("${field.name}" AS ${targetSqlType}) AS "${field.name}"`);
-        }
+      const column = `"${field.name}"`;
+      const newType = typeChanged.get(field.name);
+      if (newType === 'text' && field.type === 'number') {
+        numberToText.add(field.name);
+        selectCols.push(`CASE WHEN typeof(${column}) = 'blob' THEN CAST(${column} AS TEXT) ELSE ${column} END AS ${column}`);
+      } else if (newType) {
+        const targetSqlType = newType === 'number' ? 'REAL' : 'TEXT';
+        selectCols.push(`CAST(${column} AS ${targetSqlType}) AS ${column}`);
       } else {
-        selectCols.push(`"${field.name}"`);
+        selectCols.push(column);
       }
     }
 
-    // Untuk kolom BARU yang required tapi tidak ada di skema lama,
-    // kita perlu memberi nilai default saat copy (atau gagal karena NOT NULL)
     const oldFieldNames = new Set(oldFields.map((f) => f.name));
-    const insertCols: string[] = ['id', 'created', 'updated', ...commonFields.map((f) => `"${f.name}"`)];
+    const insertCols: string[] = ['id', 'created', 'updated', ...commonFields.map((f) => f.name)];
     const insertVals: string[] = [...selectCols];
 
     if (isAuth) {
-      insertCols.push('"password_hash"');
+      insertCols.push('password_hash');
       insertVals.push('"password_hash"');
     }
 
-    for (const nf of newFields) {
-      if (!oldFieldNames.has(nf.name)) {
-        // Kolom baru → isi nilai default agar tidak melanggar NOT NULL
-        insertCols.push(`"${nf.name}"`);
-        insertVals.push(defaultValueForType(nf));
-      }
+    // SQLite supplies NULL for new nullable columns and its declared default
+    // for new booleans. Backfill other new required columns explicitly.
+    for (const field of newFields) {
+      if (oldFieldNames.has(field.name) || !field.required || field.type === 'bool') continue;
+      insertCols.push(field.name);
+      insertVals.push(`${requiredBackfillValue(field)} AS "${field.name}"`);
     }
 
-    const copySql = `INSERT INTO "${tempName}" (${insertCols.join(', ')})
-                     SELECT ${insertVals.join(', ')} FROM "${name}"`;
-    db.exec(copySql);
+    const insertInto = `INSERT INTO "${tempName}" (${insertCols.map(column => `"${column}"`).join(', ')})`;
+    const projection = insertVals.join(', ');
+    if (numberToText.size === 0) {
+      db.exec(`${insertInto} SELECT ${projection} FROM "${name}"`);
+    } else {
+      // Format SQLite numbers in JavaScript for a round-trip decimal across
+      // SQLite versions. Keyset batches bound memory and work on Node 22.5.
+      const select = `SELECT _rowid_ AS "_rebuild_rowid", ${projection} FROM "${name}"`;
+      const firstBatch = db.prepare(`${select} ORDER BY _rowid_ LIMIT 500`);
+      const nextBatch = db.prepare(`${select} WHERE _rowid_ > ? ORDER BY _rowid_ LIMIT 500`);
+      firstBatch.setReadBigInts(true);
+      nextBatch.setReadBigInts(true);
+      const insert = db.prepare(`${insertInto} VALUES (${insertCols.map(() => '?').join(', ')})`);
+
+      for (let rows = firstBatch.all(); rows.length > 0; rows = nextBatch.all(rows[rows.length - 1]._rebuild_rowid)) {
+        for (const row of rows) {
+          const values = insertCols.map(column => {
+            const value = row[column];
+            return numberToText.has(column) && value !== null ? String(value) : value;
+          });
+          insert.run(...values);
+        }
+      }
+    }
 
     // ── 3. Hapus tabel lama ──
     db.exec(`DROP TABLE "${name}"`);
@@ -1043,15 +1062,9 @@ function rebuildCollectionLocked(
   return getCollectionByName(db, name)!;
 }
 
-// Nilai default untuk kolom BARU saat rebuild. Kolom optional harus NULL agar
-// absent enum/text/number tidak berubah menjadi empty string atau zero; guard
-// legacy membaca NULL sebagai "field tidak diset".
-function defaultValueForType(field: FieldDefinition): string {
-  if (!field.required) return 'NULL';
+function requiredBackfillValue(field: FieldDefinition): string {
   switch (field.type) {
     case 'number':
-      return '0';
-    case 'bool':
       return '0';
     case 'json':
       return `'null'`;

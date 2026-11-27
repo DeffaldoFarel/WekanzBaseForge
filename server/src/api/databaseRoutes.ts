@@ -33,12 +33,12 @@ import {
   getRecord,
   updateRecord,
   deleteRecord,
+  cleanupAllRecordFiles,
   listRecords,
 } from '../core/records.js';
 import { fireWebhooks } from '../core/webhooks.js';
 import { fireTriggersSafe } from '../core/triggerExecutor.js';
 import { realtimeHub } from '../core/realtime.js';
-import { deleteRecordFiles } from '../core/storage.js'; // AUD-6-03: file cleanup delete admin
 import { DuplicateIdError, DuplicateEmailError, RestrictError } from '../core/records.js';
 import type { CollectionDefinition, IndexDefinition } from '../core/schema.js';
 import type { CollectionRules } from '../core/rules.js';
@@ -413,7 +413,7 @@ export function createDatabaseRouter(): Router {
       // AUD-6-03: file cleanup untuk record top-level (dulu hanya jalur publik
       // yang membersihkan — delete admin meninggalkan orphan) + semua anak
       // ter-cascade (event + trigger + file).
-      await deleteRecordFiles(req.params.pid, req.params.id);
+      if (deleteMeta && snapshot) await cleanupAllRecordFiles(db, req.params.pid, deleteMeta, snapshot);
       for (const c of cascaded) {
         const cMeta = getCollectionByName(db, c.collection);
         if (cMeta) realtimeHub.publish(db, cMeta, 'delete', c.record, req.params.pid);
@@ -424,7 +424,7 @@ export function createDatabaseRouter(): Router {
           record: c.record,
         });
         fireTriggersSafe(db, c.collection, 'delete', c.record, undefined, 0, req.params.pid);
-        await deleteRecordFiles(req.params.pid, String(c.record.id ?? ''));
+        if (cMeta) await cleanupAllRecordFiles(db, req.params.pid, cMeta, c.record);
       }
       res.json({ success: true });
     } catch (err) {
@@ -493,7 +493,7 @@ export function createDatabaseRouter(): Router {
           });
           fireTriggersSafe(db, req.params.name, 'delete', payload, undefined, 0, req.params.pid);
           // AUD-6-03: file cleanup top-level + fan-out/file semua anak cascade
-          await deleteRecordFiles(req.params.pid, id);
+          if (batchDeleteMeta && snapshot) await cleanupAllRecordFiles(db, req.params.pid, batchDeleteMeta, snapshot);
           for (const c of cascaded) {
             const cMeta = getCollectionByName(db, c.collection);
             if (cMeta) realtimeHub.publish(db, cMeta, 'delete', c.record, req.params.pid);
@@ -504,7 +504,7 @@ export function createDatabaseRouter(): Router {
               record: c.record,
             });
             fireTriggersSafe(db, c.collection, 'delete', c.record, undefined, 0, req.params.pid);
-            await deleteRecordFiles(req.params.pid, String(c.record.id ?? ''));
+            if (cMeta) await cleanupAllRecordFiles(db, req.params.pid, cMeta, c.record);
           }
           deleted.push(id);
         } catch (err) {

@@ -1,6 +1,8 @@
 import { BaseService } from './baseService.js';
+import { ClientResponseError } from '../types.js';
 import type {
   AuthResponse,
+  AuthStore,
   AuthUser,
   MfaRequired,
   OAuthCallbackResult,
@@ -9,6 +11,10 @@ import type {
 } from '../types.js';
 
 export class AuthService extends BaseService {
+  // Refresh tokens rotate. Coordinate requests for the same session, including
+  // clients that deliberately share an AuthStore, without blocking other sessions.
+  private static readonly pendingRefreshes = new WeakMap<AuthStore, Map<string, Promise<AuthResponse>>>();
+
   /** Pengguna yang sedang aktif login */
   get user(): AuthUser | null {
     return this.client.authStore.user;
@@ -85,23 +91,39 @@ export class AuthService extends BaseService {
    * Memperbarui access token menggunakan refresh token yang tersimpan
    */
   async refresh(): Promise<AuthResponse> {
-    const refreshToken = this.client.authStore.refreshToken;
+    const { authStore, baseUrl, projectId } = this.client;
+    const refreshToken = authStore.refreshToken;
     if (!refreshToken) {
       throw new Error('No refresh token available in authStore');
     }
 
-    const res = await this.request<AuthResponse>(
-      `api/p/${this.client.projectId}/auth/refresh`,
-      {
-        method: 'POST',
-        body: { refreshToken },
-        allowAutoRefresh: false, // Ops-17: mencegah rekursi refresh (defense in depth)
-      }
-    );
+    let pending = AuthService.pendingRefreshes.get(authStore);
+    if (!pending) {
+      pending = new Map();
+      AuthService.pendingRefreshes.set(authStore, pending);
+    }
+    const scope = JSON.stringify([baseUrl.replace(/\/$/, ''), projectId, refreshToken]);
+    const current = pending.get(scope);
+    if (current) return current;
 
-    const user = res.user ?? this.client.authStore.user!;
-    this.client.authStore.save(res.accessToken, res.refreshToken, user);
-    return res;
+    const refresh = (async () => {
+      const res = await this.request<AuthResponse>(`api/p/${projectId}/auth/refresh`, {
+        method: 'POST', body: { refreshToken }, allowAutoRefresh: false,
+      });
+      if (this.client.authStore !== authStore || this.client.baseUrl !== baseUrl ||
+          this.client.projectId !== projectId || authStore.refreshToken !== refreshToken) {
+        throw new ClientResponseError(401, 'Session changed during token refresh.', null, 'SESSION_EXPIRED');
+      }
+      authStore.save(res.accessToken, res.refreshToken, res.user ?? authStore.user);
+      return res;
+    })();
+
+    pending.set(scope, refresh);
+    try {
+      return await refresh;
+    } finally {
+      pending.delete(scope);
+    }
   }
 
   /**

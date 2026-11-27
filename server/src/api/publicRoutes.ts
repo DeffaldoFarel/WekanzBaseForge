@@ -7,7 +7,7 @@
 // 2. /api/admin/projects/:pid/collections/:name/rules → admin atur rules
 // ============================================================================
 
-import { Router, generateId } from '../core/router.js';
+import { Router, type ForgeRequest } from '../core/router.js';
 import { getProjectDb } from '../core/projectDbManager.js';
 import { requireAdmin, validateToken } from '../platform/adminAuth.js';
 import { verifyToken } from '../auth/jwt.js';
@@ -17,6 +17,7 @@ import {
   listRecords,
   getRecord,
   createRecord,
+  createMultipartRecord,
   createRecordsBatch,
   updateRecord,
   deleteRecord,
@@ -32,7 +33,6 @@ import { StorageQuotaExceededError } from '../core/storageQuota.js'; // AUD-4-04
 import { RequestContext } from '../core/query/sqlBuilder.js';
 import { ForbiddenError } from '../core/rules.js';
 import type { DatabaseSync } from 'node:sqlite';
-import { deleteRecordFiles } from '../core/storage.js';
 import { realtimeHub } from '../core/realtime.js';
 import { checkSearchRateLimit } from '../core/searchGuard.js'; // M18e
 import { checkRateLimit } from '../auth/rateLimiter.js';
@@ -50,29 +50,29 @@ import { vectorSearch, VectorSearchOptions } from '../core/vectorSearch.js'; // 
 // - Bearer JWT end user (M09u)     → reqCtx = { auth: {...} }
 // - Anonymous                      → reqCtx = { auth: null } (rules tetap jalan)
 
-// M14: siapkan data dari body JSON ATAU multipart (file upload)
-// M18c: busboy ASYNC — helper jadi async
+type MultipartRequest = ForgeRequest & { isMultipart?: boolean; rawBody?: Buffer };
+
+// M14: siapkan data update dari body JSON atau multipart.
 async function prepareBodyData(
-  req: { isMultipart?: boolean; rawBody?: Buffer; body: unknown; headers: { 'content-type'?: string } },
+  req: MultipartRequest,
   db: DatabaseSync,
   projectId: string,
   collectionName: string,
-  recordId: string // untuk create: id harus sudah dibuat dulu oleh caller
+  recordId: string
 ): Promise<Record<string, unknown>> {
-  const reqExt = req as { isMultipart?: boolean; rawBody?: Buffer; body: unknown; headers: { 'content-type'?: string } };
-  if (reqExt.isMultipart && reqExt.rawBody) {
+  if (req.isMultipart && req.rawBody) {
     const meta = getCollectionByName(db, collectionName);
     if (!meta) throw new Error(`Collection '${collectionName}' not found`);
     return await multipartToRecordData(
       projectId,
       meta,
       recordId,
-      reqExt.rawBody,
-      reqExt.headers['content-type'] ?? '',
+      req.rawBody,
+      req.headers['content-type'] ?? '',
       db
     );
   }
-  return (reqExt.body ?? {}) as Record<string, unknown>;
+  return (req.body ?? {}) as Record<string, unknown>;
 }
 
 // Admin token = token sesi admin. Kita bedakan dengan cek session store.
@@ -157,7 +157,11 @@ export function createPublicRouter(): Router {
         }
       }
       const meta = updateCollectionRules(db, req.params.name, rules);
-      res.json({ rules: meta.rules });
+      res.json({
+        rules: meta.rules,
+        previousSchemaVersion: meta.previousSchemaVersion,
+        schemaVersion: meta.schemaVersion,
+      });
     } catch (err) {
       handleErrorPublic(res, err);
     }
@@ -377,15 +381,12 @@ export function createPublicRouter(): Router {
       const db = getProjectDb(req.params.pid);
       const reqCtx = await resolveEndUserCtx(req, db, { pid: req.params.pid, write: true });
 
-      // M14: multipart perlu recordId SEBELUM insert (nama file = <id>_<filename>).
-      // Kita generate id di sini dan pass ke createRecord via data hack:
-      // cara bersih = createRecord menerima optional preGeneratedId.
       const meta = getCollectionByName(db, req.params.name);
       if (!meta) throw new Error(`Collection '${req.params.name}' not found`);
-      const preId = generateId();
-      const body = await prepareBodyData(req, db, req.params.pid, req.params.name, preId);
-
-      const record = createRecord(db, req.params.name, body, reqCtx, preId);
+      const { isMultipart, rawBody } = req as MultipartRequest;
+      const record = isMultipart && rawBody
+        ? await createMultipartRecord(db, req.params.pid, meta, rawBody, req.headers['content-type'] ?? '', reqCtx)
+        : createRecord(db, req.params.name, (req.body ?? {}) as Record<string, unknown>, reqCtx);
       // M13: broadcast ke realtime subscribers (setelah DB sukses)
       realtimeHub.publish(db, meta, 'create', record as Record<string, unknown>, req.params.pid);
       // M15b: jalankan functions yang ter-trigger (setelah realtime)
@@ -551,8 +552,7 @@ export function createPublicRouter(): Router {
         });
         // M15b: trigger delete (dengan full snapshot)
         fireTriggersSafe(db, req.params.name, 'delete', deletePayload, undefined, 0, req.params.pid);
-        // record sudah terhapus — file cleanup by prefix
-        await deleteRecordFiles(req.params.pid, req.params.id);
+        if (snapshot) await cleanupAllRecordFiles(db, req.params.pid, meta, snapshot);
         // AUD-6-03: anak yang ikut ter-cascade → event + trigger + file juga
         for (const c of cascaded) {
           const cMeta = getCollectionByName(db, c.collection);
@@ -564,7 +564,7 @@ export function createPublicRouter(): Router {
             record: c.record,
           });
           fireTriggersSafe(db, c.collection, 'delete', c.record, undefined, 0, req.params.pid);
-          await deleteRecordFiles(req.params.pid, String(c.record.id ?? ''));
+          if (cMeta) await cleanupAllRecordFiles(db, req.params.pid, cMeta, c.record);
         }
       }
       res.json({ success: true });

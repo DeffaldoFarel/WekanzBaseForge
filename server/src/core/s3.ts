@@ -10,7 +10,7 @@
 //   3. SigningKey = HMAC chain (secret → date → region → service → "aws4_request")
 //   4. Signature = HexEncode(HMAC(SigningKey, StringToSign))
 //
-// Layout S3: s3://<bucket>/<projectId>/<recordId>_<filename>
+// Layout S3: s3://<bucket>/<optional prefix>/<projectId>/<recordId>_<filename>
 // (mirror layout lokal: <storageRoot>/<projectId>/<recordId>_<filename>)
 // ============================================================================
 
@@ -45,6 +45,14 @@ function getAmzDate(): { amzDate: string; dateStamp: string } {
   return { amzDate, dateStamp };
 }
 
+export function s3BucketKey(config: S3Config, relativeKey: string): string {
+  return config.prefix ? config.prefix + '/' + relativeKey : relativeKey;
+}
+
+function encodeS3(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16).toUpperCase());
+}
+
 /**
  * Sign request AWS Signature V4 dan return headers untuk fetch().
  * Ini jantung S3 auth — 30 baris crypto yang menjuta-juta operasi/hari di AWS.
@@ -54,14 +62,18 @@ export function signS3Request(
   method: string,
   key: string,
   payload: Buffer | null,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  query: Record<string, string> = {}
 ): { url: string; headers: Record<string, string> } {
   const { amzDate, dateStamp } = getAmzDate();
   const payloadHash = payload ? sha256Hex(payload) : sha256Hex('');
 
-  // Canonical URI: /<bucket>/<key> (path-style) atau /<key> (virtual-host)
-  // Path-style lebih universal (MinIO/R2 memerlukannya)
-  const canonicalUri = `/${config.bucket}/${config.prefix ? config.prefix + '/' : ''}${key}`;
+  // Object keys are relative to the configured prefix. Bucket operations use
+  // an empty key and put the prefix in the query only when listing objects.
+  const objectPath = key ? '/' + s3BucketKey(config, key).split('/').map(encodeS3).join('/') : '';
+  const canonicalUri = '/' + config.bucket + objectPath;
+  const queryString = Object.keys(query).sort()
+    .map(name => encodeS3(name) + '=' + encodeS3(query[name])).join('&');
 
   // Canonical headers (MUST sorted)
   const headers: Record<string, string> = {
@@ -78,7 +90,7 @@ export function signS3Request(
   const canonicalRequest = [
     method,
     canonicalUri,
-    '', // no query string for basic ops
+    queryString,
     canonicalHeaders,
     signedHeaders,
     payloadHash,
@@ -109,7 +121,7 @@ export function signS3Request(
     `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
-  const url = `${config.endpoint.replace(/\/$/, '')}${canonicalUri}`;
+  const url = config.endpoint.replace(/\/$/, '') + canonicalUri + (queryString ? '?' + queryString : '');
 
   return {
     url,
@@ -175,66 +187,45 @@ export async function s3Delete(config: S3Config, key: string): Promise<void> {
  * Menggunakan GET /<bucket>?list-type=2&prefix=<prefix> — query string signing.
  */
 export async function s3List(config: S3Config, prefix: string): Promise<S3Object[]> {
-  const { amzDate, dateStamp } = getAmzDate();
-  const payloadHash = sha256Hex('');
-
-  const fullPrefix = `${config.prefix ? config.prefix + '/' : ''}${prefix}`;
-  const canonicalUri = `/${config.bucket}`;
-  const queryString = `list-type=2&prefix=${encodeURIComponent(fullPrefix)}`;
-
-  const headers: Record<string, string> = {
-    host: new URL(config.endpoint).host,
-    'x-amz-content-sha256': payloadHash,
-    'x-amz-date': amzDate,
+  const query: Record<string, string> = {
+    'list-type': '2',
+    'encoding-type': 'url',
+    prefix: s3BucketKey(config, prefix),
   };
-  const sortedKeys = Object.keys(headers).sort();
-  const canonicalHeaders = sortedKeys.map((k) => `${k}:${headers[k]}\n`).join('');
-  const signedHeaders = sortedKeys.join(';');
-
-  const canonicalRequest = [
-    'GET',
-    canonicalUri,
-    queryString,
-    canonicalHeaders,
-    signedHeaders,
-    payloadHash,
-  ].join('\n');
-
-  const scope = `${dateStamp}/${config.region}/s3/aws4_request`;
-  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join('\n');
-  const kDate = hmac(`AWS4${config.secretAccessKey}`, dateStamp);
-  const kRegion = hmac(kDate, config.region);
-  const kService = hmac(kRegion, 's3');
-  const kSigning = hmac(kService, 'aws4_request');
-  const signature = crypto.createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex');
-  const authorization =
-    `AWS4-HMAC-SHA256 Credential=${config.accessKeyId}/${scope}, ` +
-    `SignedHeaders=${signedHeaders}, Signature=${signature}`;
-
-  const url = `${config.endpoint.replace(/\/$/, '')}${canonicalUri}?${queryString}`;
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { ...headers, Authorization: authorization },
-  });
-
-  if (!res.ok) {
-    throw new Error(`S3 LIST failed: ${res.status}`);
-  }
-
-  // Parse XML response (ListBucketResult)
-  const xml = await res.text();
   const objects: S3Object[] = [];
+  const seenTokens = new Set<string>();
 
-  // Simple XML parsing (tanpa dependency — regex untuk <Contents> blocks)
-  const contents = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) ?? [];
-  for (const block of contents) {
-    const key = block.match(/<Key>([^<]+)<\/Key>/)?.[1] ?? '';
-    const size = parseInt(block.match(/<Size>([^<]+)<\/Size>/)?.[1] ?? '0', 10);
-    const lastModified = block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1] ?? '';
-    const etag = block.match(/<ETag>([^<]+)<\/ETag>/)?.[1] ?? '';
-    if (key) objects.push({ key, size, lastModified, etag });
+  for (;;) {
+    const { url, headers } = signS3Request(config, 'GET', '', null, undefined, query);
+    const res = await fetch(url, { method: 'GET', headers });
+    if (!res.ok) throw new Error(`S3 LIST failed: ${res.status}`);
+
+    const xml = await res.text();
+    const urlEncoded = xml.includes('<EncodingType>url</EncodingType>');
+    const contents = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) ?? [];
+    for (const block of contents) {
+      const rawKey = block.match(/<Key>([^<]+)<\/Key>/)?.[1];
+      if (!rawKey) continue;
+      const key = decodeXmlText(rawKey);
+      objects.push({
+        key: urlEncoded ? decodeURIComponent(key) : key,
+        size: parseInt(block.match(/<Size>([^<]+)<\/Size>/)?.[1] ?? '0', 10),
+        lastModified: block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1] ?? '',
+        etag: block.match(/<ETag>([^<]+)<\/ETag>/)?.[1] ?? '',
+      });
+    }
+
+    if (!xml.includes('<IsTruncated>true</IsTruncated>')) return objects;
+    const token = decodeXmlText(xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)?.[1] ?? '');
+    if (!token || seenTokens.has(token)) throw new Error('S3 LIST returned an invalid continuation token');
+    seenTokens.add(token);
+    query['continuation-token'] = token;
   }
-  return objects;
+}
+
+function decodeXmlText(text: string): string {
+  const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  return text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => entities[name]);
 }
 
 /** Health check: HEAD bucket. */

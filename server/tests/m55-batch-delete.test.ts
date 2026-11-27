@@ -27,11 +27,15 @@ process.env.ADMIN_PASSWORD = 'm55-secret-pass';
 process.env.JWT_SECRET = 'm55-test-jwt-secret-key-long-enough';
 
 const { initPlatformDb } = await import('../src/core/platformDb.js');
-const { closeAllProjectDbs } = await import('../src/core/projectDbManager.js');
+const { closeAllProjectDbs, getProjectDb } = await import('../src/core/projectDbManager.js');
 const { resetPlatformDbForTests } = await import('../src/core/platformDb.js');
 const { Router } = await import('../src/core/router.js');
 const { createAdminRouter } = await import('../src/api/adminRoutes.js');
 const { createDatabaseRouter } = await import('../src/api/databaseRoutes.js');
+const { createPublicRouter } = await import('../src/api/publicRoutes.js');
+const { bucketUpload, getBucketInfo } = await import('../src/core/bucketStorage.js');
+const { readFile, saveFile } = await import('../src/core/storage.js');
+process.env.STORAGE_DIR = path.join(TEST_DATA_DIR, 'storage');
 
 let server;
 let baseURL;
@@ -77,6 +81,7 @@ before(async () => {
   const router = new Router();
   router.merge(createAdminRouter());
   router.merge(createDatabaseRouter());
+  router.merge(createPublicRouter());
   server = nodeHttp.createServer((rq, rs) => router.handle(rq, rs));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   baseURL = `http://127.0.0.1:${server.address().port}`;
@@ -107,6 +112,67 @@ after(async () => {
   closeAllProjectDbs();
   resetPlatformDbForTests();
   try { fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true }); } catch {}
+});
+
+test('record delete and cascade preserve files referenced by other records or the bucket', async (t) => {
+  const collections = [
+    { name: 'file_parents', fields: [{ name: 'doc', type: 'file' }], rules: { deleteRule: '' } },
+    { name: 'file_children', fields: [
+      { name: 'parent', type: 'relation', options: { collectionId: 'file_parents', cascadeDelete: 'cascade' } },
+      { name: 'docs', type: 'file', options: { maxSelect: 5 } },
+    ] },
+    { name: 'file_neighbors', fields: [{ name: 'doc', type: 'file' }] },
+  ];
+  for (const collection of collections) {
+    const res = await http('POST', `/api/admin/projects/${pid}/collections`, collection, adminToken);
+    assert.equal(res.status, 201, res.raw);
+  }
+
+  for (const route of ['public', 'admin', 'batch']) {
+    await t.test(route, async () => {
+      const parentId = `${route}-parent`;
+      const childId = `${route}-child`;
+      const neighborId = `${childId}_other`;
+      const parentFile = await saveFile(pid, parentId, 'parent.txt', Buffer.from('parent'));
+      const childFile = await saveFile(pid, childId, 'child.txt', Buffer.from('child'));
+      const sharedFile = await saveFile(pid, childId, 'shared.txt', Buffer.from('shared'));
+      const neighborFile = await saveFile(pid, neighborId, 'report.txt', Buffer.from('report'));
+      await saveFile(pid, neighborId, 'extra.txt', Buffer.from('extra'));
+      const db = getProjectDb(pid);
+      await bucketUpload(db, pid, {
+        fileId: childId,
+        filename: 'bucket.txt',
+        data: Buffer.from('bucket'),
+      });
+      const bucket = getBucketInfo(db, childId);
+      assert.ok(bucket);
+      const bucketFile = bucket.storedName.slice(childId.length + 1);
+
+      await createRecord('file_parents', { id: parentId, doc: parentFile });
+      await createRecord('file_children', {
+        id: childId, parent: parentId, docs: [childFile, sharedFile, `other_${neighborFile}`, bucketFile],
+      });
+      await createRecord('file_neighbors', { id: childId, doc: sharedFile });
+      await createRecord('file_neighbors', { id: neighborId, doc: neighborFile });
+
+      const adminPath = `/api/admin/projects/${pid}/collections/file_parents/records`;
+      const requests = {
+        public: () => http('DELETE', `/api/p/${pid}/collections/file_parents/records/${parentId}`),
+        admin: () => http('DELETE', `${adminPath}/${parentId}`, undefined, adminToken),
+        batch: () => http('POST', `${adminPath}/batch-delete`, { ids: [parentId] }, adminToken),
+      };
+      const res = await requests[route]();
+      assert.equal(res.status, 200, res.raw);
+      if (route === 'batch') assert.deepEqual(res.data.deleted, [parentId]);
+
+      assert.equal(await readFile(pid, parentId, parentFile), null);
+      assert.equal(await readFile(pid, childId, childFile), null);
+      assert.equal((await readFile(pid, childId, sharedFile))?.toString(), 'shared');
+      assert.equal((await readFile(pid, neighborId, neighborFile))?.toString(), 'report');
+      assert.equal((await readFile(pid, neighborId, 'extra.txt'))?.toString(), 'extra');
+      assert.equal((await readFile(pid, childId, bucketFile))?.toString(), 'bucket');
+    });
+  }
 });
 
 test('semua sukses: seluruh id terhapus dalam satu request', async () => {

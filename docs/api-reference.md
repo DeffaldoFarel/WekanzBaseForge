@@ -553,6 +553,9 @@ curl -X POST "http://localhost:5100/api/p/:pid/collections/photos/records" \
   -F "image=@pantai.jpg"
 ```
 
+Saat membuat record, tambahkan field form `id` jika ingin memakai ID kustom.
+Gunakan nama file yang dikembalikan pada field lampiran record untuk menyusun URL.
+
 ### Mengakses File
 URL penyajian file publik:
 ```text
@@ -764,8 +767,9 @@ S3_SECRET_ACCESS_KEY=...
 S3_PREFIX=baseforge  # optional subdirectory dalam bucket
 ```
 
-File layout di S3: `s3://<bucket>/<projectId>/<recordId>_<filename>` —
-mirror dari layout lokal, jadi migration antar backend transparan.
+File disimpan di `s3://<bucket>/<projectId>/<recordId>_<filename>`.
+Saat `S3_PREFIX` diisi, prefix ditambahkan satu kali sebelum `projectId`.
+Objek lama dengan prefix ganda tetap dapat dibaca, ditampilkan, dan dihapus.
 
 ---
 

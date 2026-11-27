@@ -164,6 +164,67 @@ after(async () => {
   fs.rmSync(SCRATCH, { recursive: true, force: true });
 });
 
+test('multipart create serves the attachment under the custom record ID', async () => {
+  const id = 'CUSTOM_invoice-01';
+  const upload = multipart([
+    { name: 'att', filename: 'invoice.txt', contentType: 'text/plain', data: 'custom record attachment' },
+    { name: 'id', data: id },
+  ]);
+  const created = await req('POST', `/api/p/${pid}/collections/docs/records`, upload.body, undefined, upload.contentType);
+  assert.strictEqual(created.status, 201);
+  assert.strictEqual(created.data.record.id, id);
+
+  const url = new URL(`/api/files/${pid}/docs/${id}/${encodeURIComponent(created.data.record.att)}`, baseURL);
+  const file = await fetch(url);
+  assert.strictEqual(file.status, 200);
+  assert.strictEqual(await file.text(), 'custom record attachment');
+
+  const listed = await req('GET', `/api/admin/projects/${pid}/storage/files`, undefined, adminToken);
+  assert.strictEqual(listed.status, 200);
+  const attachment = listed.data.files.find((entry: { recordId: string }) => entry.recordId === id);
+  assert.strictEqual(attachment?.name, created.data.record.att);
+  assert.strictEqual(attachment?.collectionName, 'docs');
+  assert.strictEqual(attachment?.isOrphaned, false);
+  const cleaned = await req('POST', `/api/admin/projects/${pid}/storage/clean-orphans`, undefined, adminToken);
+  assert.strictEqual(cleaned.status, 200);
+  const afterCleanup = await fetch(url);
+  assert.strictEqual(afterCleanup.status, 200);
+  assert.strictEqual(await afterCleanup.text(), 'custom record attachment');
+});
+
+test('multipart create cleans up failed uploads and preserves the winning file on duplicate IDs', async () => {
+  const collection = `/api/p/${pid}/collections/docs/records`;
+  const submit = (id: string, data: string, extra: { name: string; data: string }[] = []) => {
+    const upload = multipart([{ name: 'id', data: id }, {
+      name: 'att', filename: 'duplicate.txt', data, contentType: 'text/plain',
+    }, ...extra]);
+    return req('POST', collection, upload.body, undefined, upload.contentType);
+  };
+
+  const before = countProjectFiles();
+  const invalid = await submit('invalid.id', 'invalid ID');
+  assert.strictEqual(invalid.status, 400);
+  assert.match(invalid.data.error.message, /Invalid document ID/);
+  assert.strictEqual(countProjectFiles(), before);
+
+  const rejected = await submit('failed_upload', 'invalid field', [{ name: 'unknown', data: 'rejected' }]);
+  assert.strictEqual(rejected.status, 400);
+  assert.strictEqual(countProjectFiles(), before);
+
+  const id = 'concurrent_upload';
+  const bodies = ['first attempt', 'second attempt'];
+  const results = await Promise.all(bodies.map(data => submit(id, data)));
+  const winner = results.findIndex(result => result.status === 201);
+  assert.notStrictEqual(winner, -1);
+  assert.strictEqual(results[1 - winner].status, 409);
+  assert.strictEqual(results[1 - winner].data.error.code, 'DOCUMENT_ID_TAKEN');
+  assert.strictEqual(countProjectFiles(), before + 1);
+  const filename = results[winner].data.record.att;
+  const file = await fetch(new URL(`/api/files/${pid}/docs/${id}/${encodeURIComponent(filename)}`, baseURL));
+  assert.strictEqual(file.status, 200);
+  assert.strictEqual(await file.text(), bodies[winner]);
+});
+
 // ─── AUD-4-01: traversal write via multipart PATCH ──────────────────────────
 
 test('AUD-4-01: PATCH rid traversal TIDAK menulis file di luar storage root', async () => {

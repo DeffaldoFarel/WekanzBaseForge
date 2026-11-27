@@ -116,6 +116,38 @@ test('D4: ubah tipe kolom → nilai dikonversi', () => {
   db.close();
 });
 
+test('D4: number to text preserves precision and NULL across rebuild batches', () => {
+  const db = freshDb();
+  try {
+    const meta = defineCollection(db, {
+      name: 'measurements',
+      fields: [{ name: 'value', type: 'number', options: { signed: true } }],
+    });
+    const values = [null, 0, 42, 1234567.89, 1.2345678901234567, -123456.78901234567,
+      Number.MAX_SAFE_INTEGER, Number.MIN_VALUE, Number.MAX_VALUE];
+    const records = values.map(value => createRecord(db, 'measurements', { value }));
+    db.exec(`WITH RECURSIVE sequence(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM sequence WHERE n < 500)
+             INSERT INTO measurements (id, value) SELECT 'filler_' || n, n FROM sequence`);
+    const last = createRecord(db, 'measurements', { value: 1.0000000000000002 });
+
+    rebuildCollection(db, 'measurements', {
+      expectedSchemaVersion: meta.schemaVersion,
+      fields: [{ name: 'value', type: 'text' }, { name: 'label', type: 'text', required: true }],
+    });
+
+    for (const [index, record] of records.entries()) {
+      const value = values[index];
+      assert.deepEqual(getRecord(db, 'measurements', record.id), {
+        ...record, value: value === null ? null : String(value), label: '',
+      });
+    }
+    assert.strictEqual(getRecord(db, 'measurements', last.id)?.value, '1.0000000000000002');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS count FROM measurements').get()?.count, values.length + 501);
+  } finally {
+    db.close();
+  }
+});
+
 // ════════════════════════════════════════════════════════════════════════════
 // SKENARIO C: Tambah kolom required
 // ════════════════════════════════════════════════════════════════════════════
@@ -149,6 +181,29 @@ test('D4: tambah kolom required → data lama terisi default', () => {
   assert.equal(meta?.fields.length, 2);
 
   db.close();
+});
+
+test('D4: new optional bool uses the schema default when rebuilding existing records', () => {
+  const db = freshDb();
+  try {
+    const meta = defineCollection(db, { name: 'habits', fields: [{ name: 'title', type: 'text' }] });
+    const existing = createRecord(db, 'habits', { title: 'Olahraga' });
+
+    rebuildCollection(db, 'habits', {
+      expectedSchemaVersion: meta.schemaVersion,
+      fields: [
+        ...meta.fields,
+        { name: 'paused', type: 'bool', required: false },
+        { name: 'note', type: 'text' },
+      ],
+    });
+
+    assert.deepEqual(getRecord(db, 'habits', existing.id), { ...existing, paused: false, note: null });
+    const created = createRecord(db, 'habits', { title: 'Baca' });
+    assert.strictEqual(created.paused, false);
+  } finally {
+    db.close();
+  }
 });
 
 // ════════════════════════════════════════════════════════════════════════════

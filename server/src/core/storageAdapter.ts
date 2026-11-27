@@ -18,7 +18,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { getPlatformDb } from './platformDb.js';
 import { generateId } from './router.js';
-import { S3Config, s3Put, s3Get, s3Delete, s3List, s3HeadBucket, S3Object } from './s3.js';
+import { S3Config, s3Put, s3Get, s3Delete, s3List, s3HeadBucket, s3BucketKey } from './s3.js';
 import { encryptSecret, decryptSecret } from './secretsStore.js';
 import type { StoredFileInfo } from './storageTypes.js';
 
@@ -35,9 +35,6 @@ export interface StorageAdapter {
 
   /** Hapus satu file. Idempotent. */
   delete(projectId: string, recordId: string, filename: string): Promise<void>;
-
-  /** Hapus SEMUA file milik record. Return jumlah yang dihapus. */
-  deleteAll(projectId: string, recordId: string): Promise<number>;
 
   /** List file di project (untuk storage explorer). */
   list(projectId: string): Promise<StoredFileInfo[]>;
@@ -134,23 +131,6 @@ export class LocalDiskAdapter implements StorageAdapter {
     }
   }
 
-  async deleteAll(projectId: string, recordId: string): Promise<number> {
-    const dir = path.join(storageRoot(), projectId);
-    let count = 0;
-    try {
-      const prefix = `${recordId}_`;
-      for (const f of fs.readdirSync(dir)) {
-        if (f.startsWith(prefix)) {
-          fs.unlinkSync(path.join(dir, f));
-          count++;
-        }
-      }
-    } catch {
-      // folder belum ada
-    }
-    return count;
-  }
-
   async list(projectId: string): Promise<StoredFileInfo[]> {
     const dir = path.join(storageRoot(), projectId);
     if (!fs.existsSync(dir)) return [];
@@ -206,78 +186,78 @@ export class S3Adapter implements StorageAdapter {
     this.config = config;
   }
 
-  private s3Key(projectId: string, storedName: string): string {
-    const prefix = this.config.prefix ? `${this.config.prefix}/` : '';
-    return `${prefix}${projectId}/${storedName}`;
+  private legacyKey(relativeKey: string): string | undefined {
+    // Older writes added the prefix here and again in the signer.
+    return this.config.prefix ? s3BucketKey(this.config, relativeKey) : undefined;
   }
 
   async save(projectId: string, recordId: string, filename: string, data: Buffer, contentType?: string): Promise<string> {
     // Anti-tabrakan: cek apakah key sudah ada (S3 PUT overwrites silently)
-    const existingKey = this.s3Key(projectId, `${recordId}_${filename}`);
     let stored = filename;
-    if (await s3Get(this.config, existingKey)) {
+    if (await this.read(projectId, recordId, filename)) {
       const ext = path.extname(filename);
       const base = path.basename(filename, ext);
       stored = `${base}_${generateId(6)}${ext}`;
     }
 
-    const key = this.s3Key(projectId, `${recordId}_${stored}`);
+    const key = `${projectId}/${recordId}_${stored}`;
     const ok = await s3Put(this.config, key, data, contentType ?? MIME_MAP[path.extname(filename).toLowerCase()] ?? 'application/octet-stream');
     if (!ok) throw new Error(`S3 PUT failed for ${key}`);
     return stored;
   }
 
   async read(projectId: string, recordId: string, filename: string): Promise<Buffer | null> {
-    const key = this.s3Key(projectId, `${recordId}_${filename}`);
-    return s3Get(this.config, key);
+    const key = `${projectId}/${recordId}_${filename}`;
+    const data = await s3Get(this.config, key);
+    const legacy = this.legacyKey(key);
+    return data === null && legacy ? s3Get(this.config, legacy) : data;
   }
 
   async delete(projectId: string, recordId: string, filename: string): Promise<void> {
-    const key = this.s3Key(projectId, `${recordId}_${filename}`);
+    const key = `${projectId}/${recordId}_${filename}`;
+    const legacy = this.legacyKey(key);
+    // Remove the fallback first so deleting a current object cannot expose it.
+    if (legacy) await s3Delete(this.config, legacy);
     await s3Delete(this.config, key);
   }
 
-  async deleteAll(projectId: string, recordId: string): Promise<number> {
-    const prefix = `${projectId}/${recordId}_`;
-    const objects = await s3List(this.config, prefix);
-    let count = 0;
-    for (const obj of objects) {
-      await s3Delete(this.config, obj.key);
-      count++;
-    }
-    return count;
-  }
-
   async list(projectId: string): Promise<StoredFileInfo[]> {
-    const objects: S3Object[] = await s3List(this.config, `${projectId}/`);
-    const result: StoredFileInfo[] = [];
+    const relativePrefix = `${projectId}/`;
+    const prefixes = [relativePrefix];
+    const legacy = this.legacyKey(relativePrefix);
+    if (legacy) prefixes.push(legacy);
 
-    for (const obj of objects) {
-      // key format: <prefix>/<projectId>/<recordId>_<filename>
-      const relativeKey = obj.key.replace(
-        new RegExp(`^${this.config.prefix ? this.config.prefix + '/' : ''}${projectId}/`),
-        ''
-      );
-      const underscoreIdx = relativeKey.indexOf('_');
-      if (underscoreIdx === -1) continue;
-      const recordId = relativeKey.slice(0, underscoreIdx);
-      const filename = relativeKey.slice(underscoreIdx + 1);
-      const ext = path.extname(filename).toLowerCase();
+    const listings = await Promise.all(prefixes.map(async prefix => ({
+      prefix: s3BucketKey(this.config, prefix),
+      objects: await s3List(this.config, prefix),
+    })));
+    const files = new Map<string, StoredFileInfo>();
+    for (const { prefix, objects } of listings) {
+      for (const obj of objects) {
+        if (!obj.key.startsWith(prefix)) continue;
+        const storedName = obj.key.slice(prefix.length);
+        // Only flat file keys belong to this project. A canonical prefix can
+        // contain legacy directories when the configured prefix is a project ID.
+        const underscoreIdx = storedName.indexOf('_');
+        if (storedName.includes('/') || underscoreIdx <= 0 || files.has(storedName)) continue;
+        const recordId = storedName.slice(0, underscoreIdx);
+        const filename = storedName.slice(underscoreIdx + 1);
+        const ext = path.extname(filename).toLowerCase();
 
-      result.push({
-        name: filename,
-        recordId,
-        storedName: relativeKey,
-        size: obj.size,
-        mtime: obj.lastModified,
-        mime: MIME_MAP[ext] ?? 'application/octet-stream',
-        isImage: IMAGE_EXTS.has(ext),
-        collectionName: null,
-        isOrphaned: false,
-      });
+        files.set(storedName, {
+          name: filename,
+          recordId,
+          storedName,
+          size: obj.size,
+          mtime: obj.lastModified,
+          mime: MIME_MAP[ext] ?? 'application/octet-stream',
+          isImage: IMAGE_EXTS.has(ext),
+          collectionName: null,
+          isOrphaned: false,
+        });
+      }
     }
-    result.sort((a, b) => (a.mtime < b.mtime ? 1 : -1));
-    return result;
+    return [...files.values()].sort((a, b) => b.mtime.localeCompare(a.mtime));
   }
 
   async healthCheck(): Promise<boolean> {

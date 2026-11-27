@@ -10,12 +10,13 @@
 // ============================================================================
 
 import { DatabaseSync } from 'node:sqlite';
+import { extname } from 'node:path';
 import { generateId } from './router.js';
 import { getCollectionByName, listCollections, CollectionMeta } from './schema.js';
 import { FieldDefinition, validateValue } from './fieldTypes.js';
 import { filterToSql, RequestContext } from './query/sqlBuilder.js';
 import { decideRule, evaluateRuleOnData, ForbiddenError, CollectionRules } from './rules.js';
-import { parseMultipart, extractBoundary, MultipartFile } from './multipart.js';
+import { parseMultipart, extractBoundary, type MultipartFile, type MultipartResult } from './multipart.js';
 import { assertStorageQuota } from './storageQuota.js';
 
 import { cashflowRules, assertCashflowRecord, assertCashflowTargetUpdate, assertCashflowReparent, withCashflowWriteLock } from './cashflowIntegrity.js';
@@ -123,11 +124,24 @@ export async function multipartToRecordData(
    *  caller lama tanpa db melewati kuota, backward compatible). */
   db?: DatabaseSync
 ): Promise<Record<string, unknown>> {
+  const parts = await parseRecordMultipart(body, contentType);
+  return storeMultipartRecordData(projectId, meta, parts,
+    (file) => saveFile(projectId, recordId, file.filename, file.data, file.contentType), db);
+}
+
+async function parseRecordMultipart(body: Buffer, contentType: string): Promise<MultipartResult> {
   const boundary = extractBoundary(contentType);
   if (!boundary) throw new Error('Malformed multipart: boundary not found');
+  return parseMultipart(body, boundary);
+}
 
-  // M18c: busboy ASYNC
-  const { fields, files } = await parseMultipart(body, boundary);
+async function storeMultipartRecordData(
+  projectId: string,
+  meta: CollectionMeta,
+  { fields, files }: MultipartResult,
+  storeFile: (file: MultipartFile) => Promise<string>,
+  db?: DatabaseSync
+): Promise<Record<string, unknown>> {
   const data: Record<string, unknown> = { ...fields };
   const fmap = fieldMap(meta);
 
@@ -171,18 +185,55 @@ export async function multipartToRecordData(
     if (isMulti) {
       const stored: string[] = [];
       for (const f of fieldFiles) {
-        stored.push(await saveFile(projectId, recordId, f.filename, f.data, f.contentType));
+        stored.push(await storeFile(f));
       }
       data[fieldName] = stored;
     } else {
       if (fieldFiles.length > 1) {
         throw new Error(`Field '${fieldName}' hanya menerima 1 file (maxSelect=1)`);
       }
-      data[fieldName] = await saveFile(projectId, recordId, fieldFiles[0].filename, fieldFiles[0].data, fieldFiles[0].contentType);
+      data[fieldName] = await storeFile(fieldFiles[0]);
     }
   }
 
   return data;
+}
+
+export async function createMultipartRecord(
+  db: DatabaseSync,
+  projectId: string,
+  meta: CollectionMeta,
+  body: Buffer,
+  contentType: string,
+  reqCtx?: RequestContext
+): Promise<ForgeRecord> {
+  assertNotView(meta);
+  const parts = await parseRecordMultipart(body, contentType);
+  const customId = availableCustomId(db, meta.name, parts.fields.id);
+  const id = customId ?? generateId();
+  const uploaded: string[] = [];
+
+  try {
+    const data = await storeMultipartRecordData(projectId, meta, parts, async (file) => {
+      let filename = file.filename;
+      if (customId !== undefined) {
+        // Concurrent creates can use the same custom ID and upload name.
+        const ext = extname(filename);
+        filename = `${filename.slice(0, filename.length - ext.length)}_${generateId(20)}${ext}`;
+      }
+      const stored = await saveFile(projectId, id, filename, file.data, file.contentType);
+      uploaded.push(stored);
+      return stored;
+    }, db);
+    return createRecord(db, meta.name, data, reqCtx, id);
+  } catch (err) {
+    try {
+      await deleteRecordFiles(db, projectId, id, uploaded);
+    } catch (cleanupErr) {
+      console.warn('[storage] multipart create cleanup failed:', cleanupErr);
+    }
+    throw err;
+  }
 }
 
 // ─── M14: hapus file lama yang diganti saat update ──────────────────────────
@@ -210,23 +261,14 @@ export async function cleanupReplacedFiles(
 // ─── M14: hapus SEMUA file record (dipanggil deleteRecord) ──────────────────
 
 export async function cleanupAllRecordFiles(
+  db: DatabaseSync,
   projectId: string,
   meta: CollectionMeta,
-  recordId: string,
   record: Record<string, unknown>
 ): Promise<void> {
-  const fmap = fieldMap(meta);
-  let hasFiles = false;
-  for (const [key, field] of fmap) {
-    if (field.type === 'file') {
-      hasFiles = true;
-      for (const f of storedFilenames(record[key])) {
-        await deleteFile(projectId, recordId, f);
-      }
-    }
-  }
-  // Fallback: hapus sisa file dengan prefix record (berjaga kalau ada orphan)
-  if (hasFiles) await deleteRecordFiles(projectId, recordId);
+  if (typeof record.id !== 'string') return;
+  const files = meta.fields.flatMap(field => field.type === 'file' ? storedFilenames(record[field.name]) : []);
+  await deleteRecordFiles(db, projectId, record.id, files);
 }
 
 // ─── Helper: ambil skema collection (gagal jelas kalau tidak ada) ────────────
@@ -438,6 +480,17 @@ export function createRecord(
   return withCashflowWriteLock(db, () => createRecordInternal(db, collection, data, reqCtx, preGeneratedId));
 }
 
+function availableCustomId(db: DatabaseSync, collection: string, value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(value)) {
+    throw new Error(`Invalid document ID '${String(value)}': must be 1-64 characters of [a-zA-Z0-9_-]`);
+  }
+  if (db.prepare(`SELECT id FROM "${collection}" WHERE id = ?`).get(value)) {
+    throw new DuplicateIdError(collection, value);
+  }
+  return value;
+}
+
 function createRecordInternal(
   db: DatabaseSync,
   collection: string,
@@ -462,23 +515,8 @@ function createRecordInternal(
     }
   }
 
-  // ── M34: Custom document ID ──
-  // Ekstrak 'id' dari data kalau ada (untuk kompatibilitas Appwrite/PocketBase migration).
-  // ID valid: 1-64 karakter, [a-zA-Z0-9_-] (mirip constraint Appwrite + PocketBase).
-  let customId: string | undefined;
-  if (data.id !== undefined && data.id !== null) {
-    if (typeof data.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(data.id)) {
-      throw new Error(`Invalid document ID '${String(data.id)}': must be 1-64 characters of [a-zA-Z0-9_-]`);
-    }
-    // Cek duplikat SEBELUM validasi field lain (fail fast, ala UNIQUE constraint D1)
-    const existing = db.prepare(`SELECT id FROM "${collection}" WHERE id = ?`).get(data.id);
-    if (existing) {
-      throw new DuplicateIdError(collection, data.id);
-    }
-    customId = data.id;
-    delete data.id; // Hapus dari data agar tidak divalidasi sebagai field skema
-  }
-  // M34: tidak dipakai — customId dicek langsung di INSERT di bawah
+  const customId = availableCustomId(db, collection, data.id);
+  if (customId !== undefined) delete data.id;
 
   // User-owned base records must derive their owner from the authenticated
   // principal, not from a client-controlled body alone. This guard also covers

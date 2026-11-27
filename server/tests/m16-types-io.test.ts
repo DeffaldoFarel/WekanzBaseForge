@@ -224,6 +224,41 @@ describe('M16c: export/import JSON', () => {
     assert.equal(listRecords(dbB, 'products').totalItems, 2, 'tidak ada duplikat');
   });
 
+  test('M16c: merge skips unique conflicts with other IDs and imports valid rows', () => {
+    const db = freshDb();
+    defineCollection(db, {
+      name: 'products',
+      fields: [
+        { name: 'sku', type: 'text', unique: true, required: true },
+        { name: 'title', type: 'text', required: true },
+        { name: 'price', type: 'number' },
+      ],
+    });
+    createRecord(db, 'products', { id: 'owner', sku: 'A', title: 'Original owner', price: 100 });
+    createRecord(db, 'products', { id: 'conflicting_update', sku: 'B', title: 'Original update target', price: 200 });
+    createRecord(db, 'products', { id: 'valid_update', sku: 'C', title: 'Before merge', price: 300 });
+
+    const payload = JSON.parse(exportCollection(db, 'products'));
+    payload.records = [
+      { id: 'conflicting_insert', sku: 'A', title: 'Duplicate SKU' },
+      { id: 'conflicting_update', sku: 'A', title: 'Duplicate SKU on existing ID' },
+      { id: 'valid_update', sku: 'C', title: 'After merge' },
+      { id: 'valid_insert', sku: 'D', title: 'New product', price: 400 },
+    ];
+    const result = importCollection(db, JSON.stringify(payload), { mode: 'merge' });
+    assert.equal(result.importedRecords, 2);
+    assert.equal(result.skippedRecords, 2);
+    assert.deepEqual(
+      listRecords(db, 'products', { sort: 'id' }).items.map(({ id, sku, title, price }) => [id, sku, title, price]),
+      [
+        ['conflicting_update', 'B', 'Original update target', 200],
+        ['owner', 'A', 'Original owner', 100],
+        ['valid_insert', 'D', 'New product', 400],
+        ['valid_update', 'C', 'After merge', null],
+      ]
+    );
+  });
+
   test('M16c: import JSON rusak / format salah → pesan jelas', () => {
     const db = freshDb();
     assert.throws(() => importCollection(db, '{invalid json', {}), /Invalid JSON/);

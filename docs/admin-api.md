@@ -105,6 +105,8 @@ dikirim dipertahankan.
 { "listRule": "userId = @request.auth.id", "createRule": "@request.auth.id != \"\"" }
 ```
 
+Balasan memuat `rules`, `previousSchemaVersion`, dan `schemaVersion` dari penyimpanan yang sama.
+
 ### `GET /api/admin/projects/:pid/collections`
 
 Balasan `{ "collections": [ { name, type, viewQuery, fields, indexes, rules, recordCount, created } ] }`.

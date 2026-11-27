@@ -298,7 +298,7 @@ test('concurrent opt-in activation cannot race a pre-existing unchecked merge im
     let attempted = false;
     const wrapped = new Proxy(db, { get(target, key) {
       if (key === 'prepare') return (sql: string) => {
-        if (!attempted && sql.startsWith('INSERT OR REPLACE INTO "activities"')) {
+        if (!attempted && sql.startsWith('INSERT') && sql.includes('INTO "activities"')) {
           attempted = true;
           try { updateCollection(other, 'activities', { fields: enabled, expectedSchemaVersion: getSchemaVersion(other, 'activities') }); } catch {}
         }

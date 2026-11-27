@@ -49,10 +49,74 @@ export async function deleteFile(
   return getStorageAdapter().delete(projectId, recordId, filename);
 }
 
-// ─── Hapus SEMUA file milik record ──────────────────────────────────────────
+// ─── Hapus lampiran record yang sudah tidak dirujuk ──────────────────────────
 
-export async function deleteRecordFiles(projectId: string, recordId: string): Promise<number> {
-  return getStorageAdapter().deleteAll(projectId, recordId);
+export async function deleteRecordFiles(
+  db: DatabaseSync,
+  projectId: string,
+  recordId: string,
+  filenames: string[]
+): Promise<void> {
+  const unsafeComponent = /[/\\:\0?#%]/;
+  if (!recordId || unsafeComponent.test(recordId)) return;
+  const candidates = [...new Set(filenames)].filter(name => name && !unsafeComponent.test(name));
+  if (candidates.length === 0) return;
+
+  const storage = getStorageAdapter();
+  const windowsDisk = storage.backend === 'local' && process.platform === 'win32';
+  const idCollation = windowsDisk ? ' COLLATE NOCASE' : '';
+
+  for (const filename of candidates) {
+    const storedName = `${recordId}_${filename}`;
+    const ids = recordFileIdCandidates(storedName);
+    if (findRecordFileReference(db, storedName, ids, windowsDisk)) continue;
+
+    const params = ids.map(() => '?').join(', ');
+    const hasBucket = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_bucket_files'").get();
+    if (hasBucket) {
+      const files = db.prepare(`SELECT stored_name FROM _bucket_files WHERE file_id${idCollation} IN (${params})`)
+        .all(...ids) as { stored_name: string }[];
+      const key = comparableStoredName(storedName, windowsDisk);
+      if (files.some(file => comparableStoredName(file.stored_name, windowsDisk) === key)) continue;
+    }
+
+    await storage.delete(projectId, recordId, filename);
+  }
+}
+
+function recordFileIdCandidates(storedName: string): string[] {
+  // Every underscore can separate the ID from the filename in flat storage.
+  return Array.from(storedName.matchAll(/_/g), match => storedName.slice(0, match.index)).filter(Boolean);
+}
+
+function comparableStoredName(name: string, windowsDisk: boolean): string {
+  return windowsDisk ? name.toLowerCase().replace(/[. ]+$/, '') : name;
+}
+
+function findRecordFileReference(
+  db: DatabaseSync,
+  storedName: string,
+  ids: string[],
+  windowsDisk: boolean,
+): Pick<StoredFileInfo, 'collectionName' | 'recordId' | 'name'> | undefined {
+  if (ids.length === 0) return undefined;
+  const key = comparableStoredName(storedName, windowsDisk);
+  const collation = windowsDisk ? ' COLLATE NOCASE' : '';
+  const params = ids.map(() => '?').join(', ');
+  for (const collection of listCollections(db)) {
+    const fields = collection.fields.filter(field => field.type === 'file');
+    if (fields.length === 0) continue;
+    const columns = fields.map(field => `"${field.name}"`).join(', ');
+    const rows = db.prepare(`SELECT id, ${columns} FROM "${collection.name}" WHERE id${collation} IN (${params})`)
+      .all(...ids) as ({ id: string } & Record<string, unknown>)[];
+    for (const row of rows) {
+      for (const field of fields) {
+        const name = storedFilenames(row[field.name]).find(filename =>
+          comparableStoredName(`${row.id}_${filename}`, windowsDisk) === key);
+        if (name !== undefined) return { collectionName: collection.name, recordId: row.id, name };
+      }
+    }
+  }
 }
 
 // ─── Ekstrak nama file tersimpan dari nilai field file ──────────────────────
@@ -81,9 +145,11 @@ export async function listProjectStorageFiles(
   projectId: string,
   db?: DatabaseSync
 ): Promise<StoredFileInfo[]> {
-  const files = await getStorageAdapter().list(projectId);
+  const storage = getStorageAdapter();
+  const files = await storage.list(projectId);
 
   if (!db) return files;
+  const windowsDisk = storage.backend === 'local' && process.platform === 'win32';
 
   // Enrich: peta recordId → collectionName
   const recordMap = new Map<string, string>();
@@ -154,6 +220,10 @@ export async function listProjectStorageFiles(
         isOrphaned: false,
       }];
     }
+
+    const longerIds = recordFileIdCandidates(f.storedName).filter(id => id !== f.recordId && recordMap.has(id));
+    const reference = findRecordFileReference(db, f.storedName, longerIds, windowsDisk);
+    if (reference) return [{ ...f, ...reference, isBucket: false, isOrphaned: false }];
 
     return [{
       ...f,

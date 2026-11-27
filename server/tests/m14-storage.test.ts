@@ -16,9 +16,9 @@ import path from 'node:path';
 import os from 'node:os';
 
 import { initSchemaTable, defineCollection, getCollectionByName } from '../src/core/schema.js';
-import { createRecord, updateRecord, deleteRecord, multipartToRecordData, cleanupReplacedFiles } from '../src/core/records.js';
+import { cleanupAllRecordFiles, createRecord, updateRecord, deleteRecord, multipartToRecordData, cleanupReplacedFiles } from '../src/core/records.js';
 import { parseMultipart, extractBoundary, sanitizeFilename } from '../src/core/multipart.js';
-import { saveFile, readFile, deleteRecordFiles } from '../src/core/storage.js';
+import { saveFile, readFile } from '../src/core/storage.js';
 
 const TEST_DIR = path.join(os.tmpdir(), 'baseforge-m14-tests');
 let counter = 0;
@@ -94,17 +94,6 @@ describe('M14: Storage disk', () => {
   test('M14: readFile menolak path traversal (null, bukan crash)', async () => {
     assert.equal(await readFile('proj1', 'rec123', '..\\..\\secret.txt'), null);
   });
-
-  test('M14: deleteRecordFiles menghapus semua file record', async () => {
-    await saveFile('proj1', 'recX', 'a.txt', Buffer.from('a'));
-    await saveFile('proj1', 'recX', 'b.txt', Buffer.from('b'));
-    await saveFile('proj1', 'recY', 'c.txt', Buffer.from('c'));
-
-    const n = await deleteRecordFiles('proj1', 'recX');
-    assert.equal(n, 2, '2 file recX terhapus');
-    assert.equal(await readFile('proj1', 'recX', 'a.txt'), null);
-    assert.ok(await readFile('proj1', 'recY', 'c.txt'), 'file recY tidak ikut!');
-  });
 });
 
 describe('M14: File field di records', () => {
@@ -149,7 +138,7 @@ describe('M14: File field di records', () => {
     assert.equal(ok, true);
 
     // Cleanup file (dilakukan API layer setelah deleteRecord sukses)
-    await deleteRecordFiles('projM14', 'recDEL1');
+    await cleanupAllRecordFiles(db, 'projM14', getCollectionByName(db, 'docs')!, rec);
     assert.equal(await readFile('projM14', 'recDEL1', 'hapus.txt'), null, 'file ikut terhapus!');
   });
 

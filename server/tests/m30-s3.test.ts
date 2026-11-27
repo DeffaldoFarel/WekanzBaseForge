@@ -12,7 +12,7 @@
 //  1. AWS Signature V4: request signed benar → server terima
 //  2. Put/Get/Delete object via adapter
 //  3. Anti-tabrakan filename (suffix random)
-//  4. DeleteAll (batch prefix delete)
+//  4. Exact-key deletion with a shared record ID prefix
 //  5. List objects (parse XML)
 //  6. Health check
 //  7. Config resolution (env → local, env S3 → S3 adapter)
@@ -22,11 +22,15 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert';
 import nodeHttp from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
 import { URL } from 'node:url';
 
-import { signS3Request, s3Put, s3Get, s3Delete, s3List, s3HeadBucket } from '../src/core/s3.js';
-import { LocalDiskAdapter, S3Adapter, getStorageInfo } from '../src/core/storageAdapter.js';
+import { signS3Request } from '../src/core/s3.js';
+import { LocalDiskAdapter, S3Adapter, getStorageInfo, resetStorageAdapter } from '../src/core/storageAdapter.js';
 import type { S3Config } from '../src/core/s3.js';
+import { cleanOrphanedFiles } from '../src/core/storage.js';
+import { defineCollection, initSchemaTable } from '../src/core/schema.js';
+import { createRecord } from '../src/core/records.js';
 
 // ─── Mock S3 Server ───────────────────────────────────────────────────────────
 
@@ -38,8 +42,7 @@ before(async () => {
   mockS3 = nodeHttp.createServer((req, res) => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
     const fullPath = url.pathname; // /<bucket>/<key> atau /<bucket>
-    const bucket = fullPath.split('/')[1] ?? '';
-    const key = fullPath.split('/').slice(2).join('/'); // key TANPA bucket name
+    const key = fullPath.split('/').slice(2).map(decodeURIComponent).join('/');
 
     // HEAD /<bucket> → health check
     if (req.method === 'HEAD' && !key) {
@@ -51,16 +54,24 @@ before(async () => {
     // GET /<bucket>?list-type=2&prefix= → LIST objects
     if (req.method === 'GET' && url.searchParams.get('list-type') === '2') {
       const prefix = url.searchParams.get('prefix') ?? '';
+      const encoding = url.searchParams.get('encoding-type');
+      const token = url.searchParams.get('continuation-token');
+      const offset = token ? Number(token.slice('offset+'.length)) : 0;
       const matching: Array<{ key: string; size: number; lastModified: string }> = [];
       for (const [objKey, buf] of objects.entries()) {
         if (objKey.startsWith(prefix)) {
           matching.push({ key: objKey, size: buf.length, lastModified: new Date().toISOString() });
         }
       }
+      const page = matching.slice(offset, offset + 2);
+      const truncated = offset + page.length < matching.length;
       const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <ListBucketResult>
-${matching.map((o) => `  <Contents>
-    <Key>${o.key}</Key>
+<IsTruncated>${truncated}</IsTruncated>
+${truncated ? `<NextContinuationToken>offset+${offset + page.length}</NextContinuationToken>` : ''}
+${encoding === 'url' ? '<EncodingType>url</EncodingType>' : ''}
+${page.map((o) => `  <Contents>
+    <Key>${encoding === 'url' ? encodeURIComponent(o.key) : o.key}</Key>
     <LastModified>${o.lastModified}</LastModified>
     <ETag>"${o.key.length}"</ETag>
     <Size>${o.size}</Size>
@@ -171,21 +182,16 @@ test('S3Adapter: save file dengan nama sama → suffix random', async () => {
   assert.ok(stored2.includes('_'), 'harus ada suffix');
 });
 
-// ─── 4. DeleteAll (prefix) ───────────────────────────────────────────────────
+// ─── 4. Exact-key deletion ───────────────────────────────────────────────────
 
-test('S3Adapter: deleteAll menghapus semua file dengan prefix record', async () => {
+test('S3Adapter: delete preserves files for a longer record ID with the same prefix', async () => {
   const adapter = new S3Adapter(testConfig());
   await adapter.save('proj3', 'recA', 'file1.txt', Buffer.from('1'));
-  await adapter.save('proj3', 'recA', 'file2.txt', Buffer.from('2'));
-  await adapter.save('proj3', 'recB', 'file3.txt', Buffer.from('3'));
+  await adapter.save('proj3', 'recA_child', 'file2.txt', Buffer.from('2'));
 
-  const count = await adapter.deleteAll('proj3', 'recA');
-  assert.equal(count, 2, 'recA punya 2 file yang dihapus');
-
-  // recB masih ada
-  const remaining = await adapter.read('proj3', 'recB', 'file3.txt');
-  assert.ok(remaining);
-  assert.equal(remaining.toString(), '3');
+  await adapter.delete('proj3', 'recA', 'file1.txt');
+  assert.equal(await adapter.read('proj3', 'recA', 'file1.txt'), null);
+  assert.equal((await adapter.read('proj3', 'recA_child', 'file2.txt'))?.toString(), '2');
 });
 
 // ─── 5. List objects ──────────────────────────────────────────────────────────
@@ -202,6 +208,74 @@ test('S3Adapter: list mengembalikan file dengan metadata', async () => {
   assert.equal(jpg.mime, 'image/jpeg');
   assert.equal(jpg.size, 5);
   assert.ok(jpg.isImage);
+});
+
+test('S3Adapter uses one configured prefix and keeps legacy double-prefixed files accessible', async () => {
+  const prefix = 'team.[prod] & docs/shared';
+  const adapter = new S3Adapter({ ...testConfig(), prefix });
+  const project = 'prefixed';
+  const current = `${prefix}/${project}/new_report.txt`;
+  const legacy = `${prefix}/${prefix}/${project}/old_report.txt`;
+  objects.set(legacy, Buffer.from('legacy'));
+
+  await adapter.save(project, 'new', 'report.txt', Buffer.from('new upload'));
+  assert.equal(objects.get(current)?.toString(), 'new upload');
+  assert.equal(objects.has(`${prefix}/${current}`), false);
+  assert.equal((await adapter.read(project, 'old', 'report.txt'))?.toString(), 'legacy');
+  const renamed = await adapter.save(project, 'old', 'report.txt', Buffer.from('distinct upload'));
+  assert.notEqual(renamed, 'report.txt');
+
+  const files = await adapter.list(project);
+  assert.deepEqual(files.map(file => file.storedName).sort(), ['new_report.txt', `old_${renamed}`, 'old_report.txt'].sort());
+  assert.equal(await adapter.healthCheck(), true);
+
+  await adapter.delete(project, 'old', 'report.txt');
+  assert.equal(objects.has(legacy), false);
+  await adapter.delete(project, 'new', 'report.txt');
+  assert.equal(objects.has(current), false);
+  assert.equal((await adapter.read(project, 'old', renamed))?.toString(), 'distinct upload');
+});
+
+test('S3 orphan cleanup removes objects across pages and both prefix layouts', async () => {
+  const config = testConfig();
+  const project = 'cleanup';
+  const prefix = project;
+  const env = {
+    S3_ENDPOINT: config.endpoint, S3_BUCKET: config.bucket, S3_REGION: config.region,
+    S3_ACCESS_KEY_ID: config.accessKeyId, S3_SECRET_ACCESS_KEY: config.secretAccessKey, S3_PREFIX: prefix,
+  };
+  const previousEnv = Object.entries(env).map(([key]) => [key, process.env[key]] as const);
+  const db = new DatabaseSync(':memory:');
+  try {
+    Object.assign(process.env, env);
+    resetStorageAdapter();
+    initSchemaTable(db);
+    defineCollection(db, { name: 'attachments', fields: [{ name: 'file', type: 'file' }] });
+    createRecord(db, 'attachments', { id: 'kept', file: 'report.txt' });
+
+    const kept = `${prefix}/${project}/kept_report.txt`;
+    const otherProject = `${prefix}/other/kept_report.txt`;
+    const otherLegacy = `${prefix}/${prefix}/other/legacy_report.txt`;
+    const orphanKeys = [
+      `${prefix}/${project}/one_a.txt`, `${prefix}/${project}/two_b.txt`, `${prefix}/${project}/three_c.txt`,
+      `${prefix}/${prefix}/${project}/legacy_d.txt`, `${prefix}/${prefix}/${project}/one_a.txt`,
+    ];
+    for (const key of [kept, otherProject, otherLegacy, ...orphanKeys]) objects.set(key, Buffer.from('file'));
+
+    assert.equal(await cleanOrphanedFiles(project, db), 4);
+    assert.ok(orphanKeys.every(key => !objects.has(key)));
+    assert.ok(objects.has(kept));
+    assert.ok(objects.has(otherProject));
+    assert.ok(objects.has(otherLegacy));
+    assert.equal(await cleanOrphanedFiles(project, db), 0);
+  } finally {
+    db.close();
+    for (const [key, value] of previousEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetStorageAdapter();
+  }
 });
 
 // ─── 6. Health check ─────────────────────────────────────────────────────────
