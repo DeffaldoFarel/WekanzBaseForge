@@ -1,7 +1,7 @@
 ﻿"use client";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, memo, useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   listProjectsPage,
@@ -16,7 +16,17 @@ import { Navbar } from "@/components/Navbar";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToasts, ToastHost } from "@/components/ui/toast";
 import { errorMessage, LoadError } from "@/components/ui/load-error";
 import {
@@ -29,13 +39,13 @@ import {
   Calendar,
   Sparkles,
   ArrowRight,
-  Layers,
   Loader2,
   Search,
   ArrowUpDown,
   Activity,
   ChevronLeft,
   ChevronRight,
+  X,
 } from "lucide-react";
 
 interface ResourceIndicator {
@@ -86,6 +96,48 @@ const MAX_PROJECT_NAME = 64;
 // sehingga baris terakhir tidak pernah timpang.
 const PER_PAGE = 24;
 
+const SORT_OPTIONS: { value: ProjectSort; label: string }[] = [
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+  { value: "name", label: "Name (A-Z)" },
+];
+const DEFAULT_SORT: ProjectSort = "newest";
+
+function parseSort(value: string | null): ProjectSort {
+  return SORT_OPTIONS.some((o) => o.value === value) ? (value as ProjectSort) : DEFAULT_SORT;
+}
+
+function parsePage(value: string | null): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+// ─── Tanggal relatif ─────────────────────────────────────────────────────────
+// "3 days ago" lebih cepat dibaca daripada tanggal absolut; tanggal lengkap
+// tetap tersedia di tooltip.
+const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 365 * 24 * 3600],
+  ["month", 30 * 24 * 3600],
+  ["week", 7 * 24 * 3600],
+  ["day", 24 * 3600],
+  ["hour", 3600],
+  ["minute", 60],
+];
+const relativeFormatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+function formatRelative(iso: string): string {
+  const seconds = (new Date(iso).getTime() - Date.now()) / 1000;
+  if (!Number.isFinite(seconds)) return "";
+  for (const [unit, size] of RELATIVE_UNITS) {
+    if (Math.abs(seconds) >= size) return relativeFormatter.format(Math.round(seconds / size), unit);
+  }
+  return "just now";
+}
+
+function formatFullDate(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+}
+
 // ─── Kartu project ───────────────────────────────────────────────────────────
 // Murni presentasional: stats DITERIMA dari parent, tidak di-fetch sendiri.
 // Versi lama memanggil satu endpoint /stats per kartu — 400 kartu = 400
@@ -102,6 +154,10 @@ function ProjectCard({
   statsPending: boolean;
   statsError?: string;
 }) {
+  const active = RESOURCE_INDICATORS.map((item) => ({ ...item, count: item.getCount(project) })).filter(
+    (item) => item.count > 0,
+  );
+
   return (
     <Link
       href={`/projects/${project.id}`}
@@ -113,30 +169,28 @@ function ProjectCard({
             <div className="w-10 h-10 shrink-0 rounded-md bg-secondary flex items-center justify-center border border-border">
               <FolderKanban className="w-5 h-5 text-muted-foreground group-hover:text-foreground transition-colors" />
             </div>
-            <span
-              className="min-w-0 truncate font-mono text-[11px] text-muted-foreground bg-secondary px-2 py-0.5 rounded border border-border"
-              title={project.id}
-            >
-              {project.id}
-            </span>
-          </div>
-
-          {/* min-w-0 + truncate: nama sampai 64 karakter tidak boleh
-              melebarkan kartu atau mendorong panah keluar. Nama lengkap
-              tetap bisa dibaca lewat tooltip. */}
-          <h3 className="text-base font-semibold text-foreground mb-1 flex items-center justify-between gap-2 min-w-0">
-            <span className="truncate min-w-0" title={project.name}>
-              {project.name}
-            </span>
             <ArrowRight
               aria-hidden="true"
               className="w-4 h-4 shrink-0 opacity-0 group-hover:opacity-100 -translate-x-1 group-hover:translate-x-0 transition-all text-muted-foreground"
             />
+          </div>
+
+          {/* min-w-0 + truncate: nama sampai 64 karakter tidak boleh
+              melebarkan kartu. Nama lengkap tetap ada di tooltip. */}
+          <h3 className="text-base font-semibold text-foreground truncate min-w-0" title={project.name}>
+            {project.name}
           </h3>
+          {/* ID sekunder dibanding nama: teks mono kecil, bukan chip yang
+              bersaing perhatian di pojok kartu. */}
+          <p className="font-mono text-[11px] text-muted-foreground/80 truncate mb-3" title={project.id}>
+            {project.id}
+          </p>
 
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-4">
-            <Calendar aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Created on {new Date(project.created).toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" })}</span>
+            <Calendar aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Created <time dateTime={project.created} title={formatFullDate(project.created)}>{formatRelative(project.created)}</time>
+            </span>
           </div>
 
           {/* Statistik ringkas: requests hari ini + total 14 hari terakhir */}
@@ -169,30 +223,22 @@ function ProjectCard({
           </div>
         </div>
 
-        {/* Resource indicators — hanya muncul jika data benar-benar ada */}
+        {/* Resource indicators — hanya muncul jika data benar-benar ada.
+            Badge statis (tanpa efek hover): yang bisa diklik adalah kartunya. */}
         <div className="flex flex-wrap gap-1.5 pt-3 border-t border-border items-center">
-          {(() => {
-            const active = RESOURCE_INDICATORS.map((item) => ({
-              ...item,
-              count: item.getCount(project),
-            })).filter((item) => item.count > 0);
-
-            if (active.length === 0) {
-              return (
-                <span className="text-[11px] text-muted-foreground italic flex items-center gap-1.5 py-0.5">
-                  <Sparkles className="w-3 h-3 text-muted-foreground/60" />
-                  <span>Empty project · Ready to build</span>
-                </span>
-              );
-            }
-
-            return active.map((item) => {
+          {active.length === 0 ? (
+            <span className="text-[11px] text-muted-foreground italic flex items-center gap-1.5 py-0.5">
+              <Sparkles aria-hidden="true" className="w-3 h-3 text-muted-foreground/60" />
+              <span>Empty project · Ready to build</span>
+            </span>
+          ) : (
+            active.map((item) => {
               const Icon = item.icon;
               return (
                 <Badge
                   key={item.key}
                   variant="secondary"
-                  className="text-[11px] inline-flex items-center gap-1.5 font-medium py-1 px-2.5 bg-secondary/80 border border-border text-foreground hover:bg-secondary transition-colors"
+                  className="text-[11px] inline-flex items-center gap-1.5 font-medium py-1 px-2.5 bg-secondary/80 border border-border text-foreground hover:bg-secondary/80"
                   title={`${item.label}: ${item.formatBadge(item.count)}`}
                 >
                   <Icon aria-hidden="true" className="w-3 h-3 text-muted-foreground shrink-0" />
@@ -202,24 +248,25 @@ function ProjectCard({
                   </span>
                 </Badge>
               );
-            });
-          })()}
+            })
+          )}
         </div>
       </Card>
     </Link>
   );
 }
 
-// memo: mengetik di form create / search tidak boleh me-render ulang kartu
-// yang props-nya tidak berubah.
+// memo: mengetik di search tidak boleh me-render ulang kartu yang props-nya
+// tidak berubah.
 const MemoProjectCard = memo(ProjectCard);
 
-// Form create dipisah ke komponen sendiri supaya state ketikan `name` TIDAK
-// me-render ulang seluruh halaman (akar penyebab lag: kartu project ikut
-// re-render di setiap keystroke).
+// ─── Dialog create ───────────────────────────────────────────────────────────
+// Isi form dirender DI DALAM DialogContent: Radix meng-unmount konten saat
+// dialog ditutup, jadi state ketikan `name` otomatis bersih setiap dibuka.
 function CreateProjectForm({
   onCreate,
   onEdit,
+  onCancel,
   creating,
   error,
 }: {
@@ -227,69 +274,113 @@ function CreateProjectForm({
   onCreate: (name: string) => Promise<boolean>;
   /** Dipanggil saat user mengubah nama — untuk menghapus error lama. */
   onEdit: () => void;
+  onCancel: () => void;
   creating: boolean;
   error: string;
 }) {
   const [name, setName] = useState("");
   return (
-    <Card className="p-4 sm:p-5 mb-6">
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          // Kosongkan input HANYA setelah berhasil: kalau server menolak,
-          // user cukup membetulkan nama, bukan mengetik ulang dari awal.
-          if (await onCreate(name)) setName("");
-        }}
-        className="flex flex-col sm:flex-row gap-3 items-center"
-      >
-        <div className="relative flex-1 w-full">
-          <span aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-            <Sparkles className="w-4 h-4" />
-          </span>
-          <Input
-            className="pl-10 h-10"
-            aria-label="New project name"
-            placeholder="Enter new project name (e.g. ecommerce-api)..."
-            value={name}
-            maxLength={MAX_PROJECT_NAME}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (error) onEdit();
-            }}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? "create-project-error" : undefined}
-          />
-        </div>
-        <Button type="submit" className="h-10 px-5 w-full sm:w-auto shrink-0" disabled={creating || !name.trim()}>
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        // Nama TIDAK dikosongkan saat gagal: user cukup membetulkannya.
+        await onCreate(name);
+      }}
+      className="grid gap-4"
+    >
+      <div className="grid gap-2">
+        <Label htmlFor="create-project-name">Project name</Label>
+        <Input
+          id="create-project-name"
+          autoFocus
+          className="h-10"
+          placeholder="e.g. ecommerce-api"
+          value={name}
+          maxLength={MAX_PROJECT_NAME}
+          onChange={(e) => {
+            setName(e.target.value);
+            if (error) onEdit();
+          }}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "create-project-error" : "create-project-hint"}
+        />
+        {error ? (
+          <p id="create-project-error" role="alert" className="text-destructive text-xs font-medium">
+            {error}
+          </p>
+        ) : (
+          <p id="create-project-hint" className="text-xs text-muted-foreground">
+            Up to {MAX_PROJECT_NAME} characters. You can rename it later.
+          </p>
+        )}
+      </div>
+      <DialogFooter className="gap-2 sm:gap-0">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={creating}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={creating || !name.trim()}>
           {creating ? (
             <>
               <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
-              <span>Creating...</span>
+              <span>Creating…</span>
             </>
           ) : (
-            <>
-              <Plus aria-hidden="true" className="w-4 h-4" />
-              <span>New Project</span>
-            </>
+            <span>Create project</span>
           )}
         </Button>
-      </form>
-      {error && (
-        <p id="create-project-error" role="alert" className="text-destructive text-xs font-medium mt-3">
-          {error}
-        </p>
-      )}
-    </Card>
+      </DialogFooter>
+    </form>
   );
 }
 
+// ─── Skeleton ────────────────────────────────────────────────────────────────
+// Meniru layout asli (header + toolbar + kartu) supaya konten tidak
+// "melompat" ketika data datang.
+function ProjectsSkeleton() {
+  return (
+    <>
+      <Navbar />
+      <div className="max-w-[1200px] mx-auto px-6 py-6" aria-busy="true" aria-label="Loading projects">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 mb-6">
+          <div className="space-y-2">
+            <div className="h-8 w-56 bg-secondary rounded-md animate-pulse" />
+            <div className="h-4 w-80 max-w-full bg-secondary/60 rounded animate-pulse" />
+          </div>
+          <div className="h-10 w-36 bg-secondary rounded-md animate-pulse" />
+        </div>
+        <div className="flex flex-col sm:flex-row gap-3 mb-4">
+          <div className="h-10 flex-1 bg-secondary/60 rounded-md animate-pulse" />
+          <div className="h-10 w-full sm:w-[180px] bg-secondary/60 rounded-md animate-pulse" />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="h-[230px] bg-secondary/40 rounded-xl border border-border animate-pulse" />
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+// useSearchParams() wajib di dalam Suspense di App Router (kalau tidak,
+// `next build` gagal pada prerender halaman ini).
 export default function ProjectsPage() {
+  return (
+    <Suspense fallback={<ProjectsSkeleton />}>
+      <ProjectsView />
+    </Suspense>
+  );
+}
+
+function ProjectsView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+
   const [projects, setProjects] = useState<Project[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [page, setPage] = useState(1);
   const [creating, setCreating] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [listPending, setListPending] = useState(false);
@@ -297,10 +388,14 @@ export default function ProjectsPage() {
   // itu terlihat seperti fakta. Simpan sebabnya dan tampilkan LoadError.
   const [listError, setListError] = useState("");
   const [listReloadKey, setListReloadKey] = useState(0);
-  const [search, setSearch] = useState("");
+
+  // Search / sort / page berasal dari URL: refresh atau kembali dari halaman
+  // project tidak lagi melempar user ke halaman 1 tanpa filter.
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
   // Debounce: setiap keystroke tidak boleh jadi satu request ke server
-  const [searchDebounced, setSearchDebounced] = useState("");
-  const [sort, setSort] = useState<ProjectSort>("newest");
+  const [searchDebounced, setSearchDebounced] = useState(() => searchParams.get("q") ?? "");
+  const [sort, setSort] = useState<ProjectSort>(() => parseSort(searchParams.get("sort")));
+  const [page, setPage] = useState(() => parsePage(searchParams.get("page")));
 
   const [stats, setStats] = useState<Record<string, ProjectStatsSummary>>({});
   const [statsPending, setStatsPending] = useState(false);
@@ -309,16 +404,31 @@ export default function ProjectsPage() {
 
   const { toasts, success: toastSuccess, dismiss } = useToasts();
 
+  // Search berubah -> balik ke halaman 1 DI CALLBACK YANG SAMA dengan
+  // pembaruan debounce. Versi lama memakai effect terpisah, sehingga di
+  // halaman > 1 satu ketikan memicu dua request (halaman lama, lalu hal. 1).
   useEffect(() => {
-    const t = setTimeout(() => setSearchDebounced(search), 250);
+    if (search === searchDebounced) return;
+    const t = setTimeout(() => {
+      setSearchDebounced(search);
+      setPage(1);
+    }, 250);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, searchDebounced]);
 
-  // Search/sort berubah -> selalu balik ke halaman 1, kalau tidak user bisa
-  // terdampar di halaman 7 dari hasil yang cuma punya 2 halaman.
+  // ─── Cerminkan state ke URL ───────────────────────────────────────────────
+  // history.replaceState (bukan router.replace): tidak memicu fetch RSC dan
+  // tidak menumpuk entri history di setiap ketikan. Next.js menyinkronkan
+  // useSearchParams dengan pemanggilan native ini.
   useEffect(() => {
-    setPage(1);
-  }, [searchDebounced, sort]);
+    const params = new URLSearchParams();
+    if (searchDebounced) params.set("q", searchDebounced);
+    if (sort !== DEFAULT_SORT) params.set("sort", sort);
+    if (page > 1) params.set("page", String(page));
+    const qs = params.toString();
+    if (qs === window.location.search.replace(/^\?/, "")) return;
+    window.history.replaceState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+  }, [searchDebounced, sort, page]);
 
   // ─── Muat satu halaman project ────────────────────────────────────────────
   // AbortController: ketikan cepat menghasilkan beberapa request; tanpa ini
@@ -329,9 +439,17 @@ export default function ProjectsPage() {
       return;
     }
     const ac = new AbortController();
+    let redirected = false;
     setListPending(true);
     listProjectsPage({ page, perPage: PER_PAGE, search: searchDebounced, sort, signal: ac.signal })
       .then((res) => {
+        // ?page=9 dari URL lama/bookmark padahal hasilnya kini cuma 3
+        // halaman: lompat ke halaman terakhir, jangan tampilkan "kosong".
+        if (res.projects.length === 0 && page > 1 && res.totalPages >= 1 && page > res.totalPages) {
+          redirected = true;
+          setPage(res.totalPages);
+          return;
+        }
         setProjects(res.projects);
         setTotal(res.total);
         setTotalPages(res.totalPages);
@@ -342,7 +460,9 @@ export default function ProjectsPage() {
         setListError(errorMessage(err, "Failed to load projects"));
       })
       .finally(() => {
-        if (!ac.signal.aborted) {
+        // `redirected`: request berikutnya (halaman yang benar) sudah
+        // dijadwalkan — jangan sempat menampilkan state kosong di antaranya.
+        if (!ac.signal.aborted && !redirected) {
           setListPending(false);
           setLoaded(true);
         }
@@ -373,8 +493,7 @@ export default function ProjectsPage() {
       .catch((e) => {
         if (ac.signal.aborted) return;
         // Stats bersifat pelengkap — kegagalannya TIDAK boleh merusak daftar
-        // project. Tapi tetap harus terlihat: kartu menampilkan sebabnya
-        // alih-alih hanya "unavailable" tanpa keterangan.
+        // project, tapi tetap harus terlihat (lihat banner di atas grid).
         setStatsError(errorMessage(e, "Usage stats unavailable"));
       })
       .finally(() => {
@@ -390,6 +509,22 @@ export default function ProjectsPage() {
   }, []);
 
   const clearCreateError = useCallback(() => setError(""), []);
+
+  const handleCreateOpenChange = useCallback(
+    (open: boolean) => {
+      // Jangan tutup di tengah request: hasilnya (navigasi/toast) masih
+      // bergantung pada dialog ini.
+      if (!open && creating) return;
+      setCreateOpen(open);
+      if (!open) setError("");
+    },
+    [creating],
+  );
+
+  const handleSortChange = useCallback((value: string) => {
+    setSort(parseSort(value));
+    setPage(1);
+  }, []);
 
   // Tombol paginasi ada di bawah grid — tanpa scroll, user mendarat di dasar
   // halaman baru dan harus menggulir naik sendiri untuk melihat kartu pertama.
@@ -418,24 +553,24 @@ export default function ProjectsPage() {
         router.push(`/projects/${p.id}`);
         return true;
       }
+      setCreateOpen(false);
       toastSuccess(`Project "${p.name}" created.`);
       // Sumber kebenaran urutan & total ada di server. Kalau user sedang
       // berada di halaman 1 tanpa filter dengan sort "newest", project baru
       // memang seharusnya muncul paling atas — sisipkan langsung. Di kondisi
       // lain (terfilter / halaman N / sort lain) posisinya belum tentu di
       // sini, jadi minta server menghitung ulang.
-      if (page === 1 && !searchDebounced && sort === "newest") {
+      if (page === 1 && !searchDebounced && sort === DEFAULT_SORT) {
         setProjects((prev) => [p, ...prev].slice(0, PER_PAGE));
         setTotal((t) => t + 1);
       } else {
-        setSort("newest");
+        setSort(DEFAULT_SORT);
         resetToFirstPage();
       }
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to create project";
-      // Satu pesan di satu tempat: inline untuk konteks form, tanpa toast
-      // duplikat yang mengatakan hal yang sama.
+      // Satu pesan di satu tempat: inline di dialog, tanpa toast duplikat.
       setError(msg);
       return false;
     } finally {
@@ -443,96 +578,91 @@ export default function ProjectsPage() {
     }
   }
 
-  if (!loaded) {
-    // Skeleton loading — bukan blank putih (konsisten dengan halaman lain)
-    return (
-      <>
-        <Navbar />
-        <div className="max-w-[1200px] mx-auto px-6 py-6">
-          <div className="h-9 w-56 bg-secondary rounded-md animate-pulse mb-6" />
-          <div className="h-16 bg-secondary/60 rounded-lg animate-pulse mb-6" />
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="h-44 bg-secondary/40 rounded-lg animate-pulse" />
-            ))}
-          </div>
-        </div>
-      </>
-    );
-  }
+  if (!loaded) return <ProjectsSkeleton />;
+
+  const isFiltering = Boolean(search.trim() || searchDebounced);
+  // Registry benar-benar kosong: search/sort tidak ada gunanya, jadi toolbar
+  // disembunyikan dan empty state jadi satu-satunya fokus.
+  const showToolbar = total > 0 || isFiltering;
 
   return (
     <>
       <Navbar />
 
       <div className="max-w-[1200px] mx-auto px-6 py-6">
-        {/* Header Section */}
+        {/* Header — aksi utama "New Project" sejajar judul, tidak lagi berupa
+            card form yang memisahkan toolbar pencarian dari hasilnya. */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 mb-6">
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
               Platform Projects
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Manage relational databases, physical file storage, and serverless functions across your applications.
+              {total > 0 ? (
+                <>
+                  <span className="text-foreground font-medium">{total}</span> {total === 1 ? "project" : "projects"} ·{" "}
+                </>
+              ) : null}
+              Databases, file storage, and serverless functions for your applications.
             </p>
           </div>
 
-          <div className="bg-secondary px-3.5 py-1.5 rounded-md text-xs font-medium text-muted-foreground border border-border flex items-center gap-1.5 shrink-0">
-            <Layers aria-hidden="true" className="w-3.5 h-3.5" />
-            <span>Total:</span>
-            <span className="text-foreground font-semibold">{total} {total === 1 ? "Project" : "Projects"}</span>
-          </div>
+          <Button className="h-10 px-4 w-full sm:w-auto shrink-0" onClick={() => setCreateOpen(true)}>
+            <Plus aria-hidden="true" className="w-4 h-4" />
+            <span>New Project</span>
+          </Button>
         </div>
 
         {/* Search + sort — dikerjakan SERVER, jadi tetap akurat lintas halaman */}
-        <div className="flex flex-col sm:flex-row gap-3 mb-4">
-          <div className="relative flex-1">
-            <span aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
-              <Search className="w-4 h-4" />
-            </span>
-            <Input
-              className="pl-10 pr-9 h-10"
-              aria-label="Search projects by name or id"
-              placeholder="Search projects by name or id..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        {showToolbar && (
+          <div className="flex flex-col sm:flex-row gap-3 mb-4">
+            <div className="relative flex-1">
+              <span aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground">
+                <Search className="w-4 h-4" />
+              </span>
+              <Input
+                type="search"
+                className="pl-10 pr-9 h-10 [&::-webkit-search-cancel-button]:hidden"
+                aria-label="Search projects by name or id"
+                placeholder="Search projects by name or id..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && search) {
+                    e.preventDefault();
+                    setSearch("");
+                  }
+                }}
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+                >
+                  <X aria-hidden="true" className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <Select value={sort} onValueChange={handleSortChange}>
+              <SelectTrigger
+                aria-label="Sort projects"
+                className="w-full sm:w-[180px] shrink-0 justify-start gap-2 bg-secondary border-border [&>svg:last-child]:ml-auto"
               >
-                &times;
-              </button>
-            )}
+                <ArrowUpDown aria-hidden="true" className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {SORT_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          <div className="relative shrink-0">
-            <span aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none">
-              <ArrowUpDown className="w-3.5 h-3.5" />
-            </span>
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as ProjectSort)}
-              className="h-10 pl-9 pr-8 rounded-md bg-secondary border border-border text-sm text-foreground appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-ring"
-              aria-label="Sort projects"
-            >
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="name">Name (A-Z)</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Create Project Card Form — komponen terpisah: ketikan di sini
-            tidak me-render ulang kartu project */}
-        <CreateProjectForm
-          onCreate={handleCreate}
-          onEdit={clearCreateError}
-          creating={creating}
-          error={error}
-        />
+        )}
 
         {/* Status hasil untuk screen reader — jumlah yang berubah tanpa
             pengumuman adalah kegagalan a11y umum di list terfilter */}
@@ -556,17 +686,15 @@ export default function ProjectsPage() {
 
         {/* Project Grid / Empty State */}
         {listError && projects.length === 0 ? null : projects.length === 0 ? (
-          search.trim() ? (
+          isFiltering ? (
             /* Kasus A: User mencari kata tertentu, tetapi tidak ada hasil yang cocok */
             <Card className="p-12 text-center border-dashed">
               <div className="w-12 h-12 rounded-full bg-secondary border border-border flex items-center justify-center mx-auto mb-3 text-muted-foreground">
                 <Search aria-hidden="true" className="w-5 h-5" />
               </div>
-              <h3 className="text-sm font-semibold text-foreground mb-1">
-                No matching projects
-              </h3>
-              <p className="text-xs text-muted-foreground max-w-sm mx-auto mb-4">
-                No projects match <code className="font-mono text-foreground font-medium">&quot;{search.trim()}&quot;</code>.
+              <h3 className="text-sm font-semibold text-foreground mb-1">No matching projects</h3>
+              <p className="text-xs text-muted-foreground max-w-sm mx-auto mb-4 break-words">
+                No projects match <code className="font-mono text-foreground font-medium">&quot;{search.trim() || searchDebounced}&quot;</code>.
               </p>
               <Button variant="outline" size="sm" className="h-8 px-3 text-xs" onClick={() => setSearch("")}>
                 Clear search
@@ -578,43 +706,45 @@ export default function ProjectsPage() {
               <div className="w-12 h-12 rounded-xl bg-secondary border border-border flex items-center justify-center mx-auto mb-3 text-muted-foreground">
                 <FolderKanban aria-hidden="true" className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-semibold text-foreground mb-1">
-                No projects yet
-              </h3>
-              <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Projects are isolated environments for your SQLite database, user authentication, file storage, and serverless functions.
-                Enter a project name above and click <span className="text-foreground font-medium">New Project</span> to get started.
+              <h3 className="text-base font-semibold text-foreground mb-1">No projects yet</h3>
+              <p className="text-sm text-muted-foreground max-w-md mx-auto mb-5">
+                Projects are isolated environments for your SQLite database, user authentication, file storage, and
+                serverless functions.
               </p>
+              <Button className="h-9 px-4" onClick={() => setCreateOpen(true)}>
+                <Plus aria-hidden="true" className="w-4 h-4" />
+                <span>Create your first project</span>
+              </Button>
             </Card>
           )
         ) : (
           <>
-          {/* Stats bersifat pelengkap: kegagalannya diberi satu banner kecil
-              dengan sebab + retry, daftar project tetap utuh di bawahnya. */}
-          {statsError && !listError && (
-            <LoadError
-              variant="inline"
-              className="mb-4"
-              message={`Usage stats unavailable — ${statsError}`}
-              onRetry={() => setStatsReloadKey((k) => k + 1)}
-              retrying={statsPending}
-            />
-          )}
-          <div
-            className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 transition-opacity ${
-              listPending ? "opacity-60" : "opacity-100"
-            }`}
-          >
-            {projects.map((p) => (
-              <MemoProjectCard
-                key={p.id}
-                project={p}
-                stats={stats[p.id] ?? null}
-                statsPending={statsPending}
-                statsError={statsError}
+            {/* Stats bersifat pelengkap: kegagalannya diberi satu banner kecil
+                dengan sebab + retry, daftar project tetap utuh di bawahnya. */}
+            {statsError && !listError && (
+              <LoadError
+                variant="inline"
+                className="mb-4"
+                message={`Usage stats unavailable — ${statsError}`}
+                onRetry={() => setStatsReloadKey((k) => k + 1)}
+                retrying={statsPending}
               />
-            ))}
-          </div>
+            )}
+            <div
+              className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 transition-opacity ${
+                listPending ? "opacity-60" : "opacity-100"
+              }`}
+            >
+              {projects.map((p) => (
+                <MemoProjectCard
+                  key={p.id}
+                  project={p}
+                  stats={stats[p.id] ?? null}
+                  statsPending={statsPending}
+                  statsError={statsError}
+                />
+              ))}
+            </div>
           </>
         )}
 
@@ -657,6 +787,24 @@ export default function ProjectsPage() {
           </nav>
         )}
       </div>
+
+      <Dialog open={createOpen} onOpenChange={handleCreateOpenChange}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>New project</DialogTitle>
+            <DialogDescription>
+              Each project gets its own database, auth users, file storage, and functions.
+            </DialogDescription>
+          </DialogHeader>
+          <CreateProjectForm
+            onCreate={handleCreate}
+            onEdit={clearCreateError}
+            onCancel={() => handleCreateOpenChange(false)}
+            creating={creating}
+            error={error}
+          />
+        </DialogContent>
+      </Dialog>
 
       <ToastHost toasts={toasts} onDismiss={dismiss} />
     </>
