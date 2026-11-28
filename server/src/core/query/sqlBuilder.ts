@@ -45,6 +45,76 @@ export function likeContains(haystack: unknown, needle: unknown): boolean {
   return asciiLower(String(haystack)).includes(asciiLower(String(needle ?? '')));
 }
 
+/** Sisi kondisi berupa referensi `@...` (resolve lewat resolveRequestValue). */
+export function isRequestRef(v: unknown): v is string {
+  return typeof v === 'string' && v.startsWith('@');
+}
+
+// Dipakai BERSAMA oleh rules.ts (in-memory) dan walkComparison (kondisi
+// konstan @request) — satu semantik perbandingan untuk semua jalur.
+/**
+ * Semantik perbandingan MENIRU SQL agar konsisten dengan jalur LIST:
+ *  - NULL/undefined di sisi data → false (SQL UNKNOWN — baris tidak lolos)
+ *  - `= null` / `!= null` → IS NULL / IS NOT NULL
+ *  - `~` / `!~` → LIKE / NOT LIKE (case-insensitive, sesuai SQLite ASCII)
+ *  - bool dibandingkan sebagai 1/0 (cara SQLite menyimpannya)
+ *  - `?op` (any-match) → minimal satu elemen array cocok
+ */
+export function evalComparison(left: unknown, op: string, right: unknown): boolean {
+  if (op.startsWith('?')) {
+    const base = op.slice(1);
+    const arr = Array.isArray(left) ? left : [];
+    // Negasi any-match = "TIDAK ADA elemen yang cocok" (NOT EXISTS di SQL)
+    if (base === '!=') return !arr.some((el) => evalComparison(el, '=', right));
+    if (base === '!~') return !arr.some((el) => evalComparison(el, '~', right));
+    return arr.some((el) => evalComparison(el, base, right));
+  }
+
+  const isNull = (v: unknown) => v === null || v === undefined;
+  switch (op) {
+    case '=':
+      if (right === null) return isNull(left);
+      if (isNull(left)) return false;
+      return looseEq(left, right);
+    case '!=':
+      if (right === null) return !isNull(left);
+      if (isNull(left)) return false;
+      return !looseEq(left, right);
+    case '>':
+      return cmpNum(left, right) > 0;
+    case '>=':
+      return cmpNum(left, right) >= 0;
+    case '<':
+      return cmpNum(left, right) < 0;
+    case '<=':
+      return cmpNum(left, right) <= 0;
+    case '~':
+      if (isNull(left)) return false;
+      return likeContains(left, right);
+    case '!~':
+      if (isNull(left)) return false;
+      return !likeContains(left, right);
+    default:
+      return false;
+  }
+}
+
+function looseEq(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  const an = typeof a === 'boolean' ? (a ? 1 : 0) : a;
+  const bn = typeof b === 'boolean' ? (b ? 1 : 0) : b;
+  return typeof an === 'number' && typeof bn === 'number' && an === bn;
+}
+
+function cmpNum(left: unknown, right: unknown): number {
+  // NULL di salah satu sisi → false (SQL NULL), bukan Number(null) = 0
+  if (left === null || left === undefined || right === null || right === undefined) return NaN;
+  const l = typeof left === 'boolean' ? (left ? 1 : 0) : Number(left);
+  const r = typeof right === 'boolean' ? (right ? 1 : 0) : Number(right);
+  if (!Number.isFinite(l) || !Number.isFinite(r)) return NaN; // semua perbandingan → false
+  return l - r;
+}
+
 export function resolveRequestValue(path: string, ctx: RequestContext | undefined): string | number | boolean | null {
   // Hanya @request.* yang dikenali — @ lain ditolak (bukan error crash,
   // tapi null → 1=0, default aman).
@@ -94,6 +164,9 @@ export function buildWhere(ast: AstNode, fields: FieldDefinition[], reqCtx?: Req
   return { where, params };
 }
 
+// Operator yang sah untuk kondisi konstan `@request... OP nilai` (tanpa any-match).
+const SUPPORTED_OPERATORS = new Set(['=', '!=', '>', '>=', '<', '<=', '~', '!~']);
+
 function walkComparison(
   node: ComparisonNode,
   params: (string | number | boolean | null)[],
@@ -105,22 +178,20 @@ function walkComparison(
   // dievaluasi di JS, hasilnya 1=1 atau 1=0 untuk SEMUA baris.
   // (Bukan perbandingan kolom! Salah umum: membalik ke `id = 'xyz'` — itu
   // akan memfilter baris berdasarkan id, bukan berdasarkan identitas requester.)
-  if (node.field.startsWith('@')) {
-    const reqVal = resolveRequestValue(node.field, reqCtx);
-    const litVal = node.value;
-    let truth: boolean;
-    switch (node.operator) {
-      case '=': truth = reqVal === litVal; break;
-      case '!=': truth = reqVal !== litVal; break;
-      case '>': truth = (reqVal as number) > (litVal as number); break;
-      case '>=': truth = (reqVal as number) >= (litVal as number); break;
-      case '<': truth = (reqVal as number) < (litVal as number); break;
-      case '<=': truth = (reqVal as number) <= (litVal as number); break;
-      case '~': truth = reqVal !== null && likeContains(reqVal, litVal); break;
-      case '!~': truth = reqVal !== null && !likeContains(reqVal, litVal); break;
-      default: throw new Error(`Unsupported operator: '${node.operator}'`);
+  //
+  // Anonim: SETIAP kondisi yang merujuk @request = 1=0 (kondisi itu saja —
+  // cabang OR lain tetap dievaluasi). Semantik identik evalRuleNode.
+  if ((isRequestRef(node.field) || isRequestRef(node.value)) && !reqCtx?.auth) {
+    return '1=0';
+  }
+  if (isRequestRef(node.field)) {
+    if (!SUPPORTED_OPERATORS.has(node.operator)) {
+      throw new Error(`Unsupported operator: '${node.operator}'`);
     }
-    return truth ? '1=1' : '1=0';
+    const reqVal = resolveRequestValue(node.field, reqCtx);
+    const litVal = isRequestRef(node.value) ? resolveRequestValue(node.value, reqCtx) : node.value;
+    if (isRequestRef(node.value) && litVal === null) return '1=0';
+    return evalComparison(reqVal, node.operator, litVal) ? '1=1' : '1=0';
   }
 
   // ── M11: AT_IDENT di sisi VALUE (mis. user = @request.auth.id) ──
@@ -134,6 +205,10 @@ function walkComparison(
   if (value === null && String(node.value ?? '').startsWith('@')) {
     return '1=0';
   }
+
+  // node:sqlite tidak bisa mem-bind boolean (TypeError "cannot be bound").
+  // Bool disimpan sebagai 1/0 — bandingkan dengan representasi yang sama.
+  if (typeof value === 'boolean') value = value ? 1 : 0;
 
   // ── Lapis pertahanan #1: field harus ada di skema ──
   if (!validFieldNames.has(node.field)) {
@@ -214,7 +289,11 @@ function anyMatchToSql(
   const likeValue = likeContainsPattern(value);
   if (typeof value === 'string') {
     cmpValue = value;
-  } else if (value === null || typeof value === 'number' || typeof value === 'boolean') {
+  } else if (typeof value === 'boolean') {
+    // json_each mengembalikan JSON true/false sebagai 1/0; boolean JS juga
+    // tidak bisa di-bind oleh node:sqlite.
+    cmpValue = value ? 1 : 0;
+  } else if (value === null || typeof value === 'number') {
     cmpValue = value as string | number | boolean;
   } else {
     cmpValue = JSON.stringify(value);

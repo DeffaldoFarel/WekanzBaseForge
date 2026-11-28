@@ -13,7 +13,13 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import { FieldDefinition } from './fieldTypes.js';
-import { filterToSql, likeContains, RequestContext, resolveRequestValue } from './query/sqlBuilder.js';
+import {
+  evalComparison,
+  filterToSql,
+  isRequestRef,
+  RequestContext,
+  resolveRequestValue,
+} from './query/sqlBuilder.js';
 import { tokenize } from './query/lexer.js';
 import { parse, type AstNode } from './query/parser.js';
 
@@ -64,11 +70,9 @@ export function decideRule(
     return { mode: 'public' }; // tanpa filter tambahan
   }
 
-  if (!reqCtx?.auth && rule.includes('@request')) {
-    // Anonymous + rule merujuk @request → tidak akan pernah cocok
-    return { mode: 'filter', sql: '1=0' };
-  }
-
+  // Anonymous + @request: ditangani PER KONDISI di walkComparison (kondisi
+  // itu = 1=0), bukan seluruh rule — `isPublic = true || owner =
+  // @request.auth.id` tetap meloloskan record publik untuk anonim.
   const { where, params } = filterToSql(rule, fields, reqCtx);
   return { mode: 'filter', sql: where, params };
 }
@@ -89,7 +93,6 @@ export function evaluateRuleOnData(
 ): boolean {
   if (reqCtx === undefined) return true;
   if (rule.trim() === '') return true;
-  if (!reqCtx?.auth && rule.includes('@request')) return false;
 
   let ast: AstNode;
   try {
@@ -107,70 +110,15 @@ function evalRuleNode(node: AstNode, data: Record<string, unknown>, reqCtx: Requ
     return node.operator === 'AND' ? left && right : left || right;
   }
   const { field, operator, value } = node;
-  const left = field.startsWith('@') ? resolveRequestValue(field, reqCtx) : data[field];
-  const right = typeof value === 'string' && value.startsWith('@') ? resolveRequestValue(value, reqCtx) : value;
+  // Kondisi yang merujuk @request tidak pernah lolos untuk anonim, dan
+  // @request di sisi nilai yang resolve ke null juga gagal — sama persis
+  // dengan walkComparison (jalur LIST). Grammar tanpa NOT → false per
+  // kondisi tidak bisa dibalik menjadi true.
+  if ((isRequestRef(field) || isRequestRef(value)) && !reqCtx.auth) return false;
+  const left = isRequestRef(field) ? resolveRequestValue(field, reqCtx) : data[field];
+  const right = isRequestRef(value) ? resolveRequestValue(value, reqCtx) : value;
+  if (isRequestRef(value) && right === null) return false;
   return evalComparison(left, operator, right);
-}
-
-/**
- * Semantik perbandingan MENIRU SQL agar konsisten dengan jalur LIST:
- *  - NULL/undefined di sisi data → false (SQL UNKNOWN — baris tidak lolos)
- *  - `= null` / `!= null` → IS NULL / IS NOT NULL
- *  - `~` / `!~` → LIKE / NOT LIKE (case-insensitive, sesuai SQLite ASCII)
- *  - bool dibandingkan sebagai 1/0 (cara SQLite menyimpannya)
- *  - `?op` (any-match) → minimal satu elemen array cocok
- */
-function evalComparison(left: unknown, op: string, right: unknown): boolean {
-  if (op.startsWith('?')) {
-    const base = op.slice(1);
-    const arr = Array.isArray(left) ? left : [];
-    // Negasi any-match = "TIDAK ADA elemen yang cocok" (NOT EXISTS di SQL)
-    if (base === '!=') return !arr.some((el) => evalComparison(el, '=', right));
-    if (base === '!~') return !arr.some((el) => evalComparison(el, '~', right));
-    return arr.some((el) => evalComparison(el, base, right));
-  }
-
-  const isNull = (v: unknown) => v === null || v === undefined;
-  switch (op) {
-    case '=':
-      if (right === null) return isNull(left);
-      if (isNull(left)) return false;
-      return looseEq(left, right);
-    case '!=':
-      if (right === null) return !isNull(left);
-      if (isNull(left)) return false;
-      return !looseEq(left, right);
-    case '>':
-      return cmpNum(left, right) > 0;
-    case '>=':
-      return cmpNum(left, right) >= 0;
-    case '<':
-      return cmpNum(left, right) < 0;
-    case '<=':
-      return cmpNum(left, right) <= 0;
-    case '~':
-      if (isNull(left)) return false;
-      return likeContains(left, right);
-    case '!~':
-      if (isNull(left)) return false;
-      return !likeContains(left, right);
-    default:
-      return false;
-  }
-}
-
-function looseEq(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  const an = typeof a === 'boolean' ? (a ? 1 : 0) : a;
-  const bn = typeof b === 'boolean' ? (b ? 1 : 0) : b;
-  return typeof an === 'number' && typeof bn === 'number' && an === bn;
-}
-
-function cmpNum(left: unknown, right: unknown): number {
-  const l = typeof left === 'boolean' ? (left ? 1 : 0) : Number(left);
-  const r = typeof right === 'boolean' ? (right ? 1 : 0) : Number(right);
-  if (!Number.isFinite(l) || !Number.isFinite(r)) return NaN; // semua perbandingan → false
-  return l - r;
 }
 
 // ─── Helper tipe untuk schema.ts ─────────────────────────────────────────────

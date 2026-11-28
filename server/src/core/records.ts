@@ -1068,8 +1068,10 @@ export function listRecords(
 ): ListResult {
   const meta = mustGetCollection(db, collection);
 
-  const page = Math.max(1, options.page ?? 1);
-  const perPage = Math.min(500, Math.max(1, options.perPage ?? 20));
+  // NaN (mis. ?page=abc lewat parseInt) / pecahan / ≤0 → default, bukan
+  // diteruskan ke LIMIT/OFFSET (dulu: 400 "datatype mismatch").
+  const page = positiveInt(options.page, 1);
+  const perPage = Math.min(500, positiveInt(options.perPage, 20));
 
   // ── WHERE dari filter (memakai query parser M04!) ──
   let whereParts: string[] = [];
@@ -1168,6 +1170,10 @@ export function listRecords(
     totalPages,
     items,
   };
+}
+
+function positiveInt(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback;
 }
 
 // ─── Helper: parse sort string → ORDER BY ────────────────────────────────────

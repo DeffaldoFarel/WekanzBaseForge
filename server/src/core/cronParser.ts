@@ -25,6 +25,18 @@ export interface CronFields {
   daysOfMonth: Set<number>; // 1-31
   months: Set<number>; // 1-12
   daysOfWeek: Set<number>; // 0-6
+  // Field hari "dibatasi" = tidak diawali `*`. Aturan Unix (Vixie cron):
+  // kalau day-of-month DAN day-of-week sama-sama dibatasi, hari cocok bila
+  // SALAH SATU cocok (OR); kalau salah satu `*`, keduanya di-AND.
+  // Contoh: `0 0 1 * 1` = tiap tanggal 1 ATAU tiap Senin.
+  domRestricted: boolean;
+  dowRestricted: boolean;
+}
+
+function dayMatches(fields: CronFields, dayOfMonth: number, dayOfWeek: number): boolean {
+  const dom = fields.daysOfMonth.has(dayOfMonth);
+  const dow = fields.daysOfWeek.has(dayOfWeek);
+  return fields.domRestricted && fields.dowRestricted ? dom || dow : dom && dow;
 }
 
 const RANGES: { min: number; max: number; name: string }[] = [
@@ -90,6 +102,8 @@ export function parseCron(expr: string): CronFields {
     daysOfMonth: parseField(parts[2], RANGES[2].min, RANGES[2].max, RANGES[2].name),
     months: parseField(parts[3], RANGES[3].min, RANGES[3].max, RANGES[3].name),
     daysOfWeek: parseField(parts[4], RANGES[4].min, RANGES[4].max, RANGES[4].name),
+    domRestricted: !parts[2].startsWith('*'),
+    dowRestricted: !parts[4].startsWith('*'),
   };
 }
 
@@ -105,9 +119,8 @@ export function cronMatches(expr: string, date: Date): boolean {
   return (
     fields.minutes.has(date.getMinutes()) &&
     fields.hours.has(date.getHours()) &&
-    fields.daysOfMonth.has(date.getDate()) &&
     fields.months.has(date.getMonth() + 1) &&
-    fields.daysOfWeek.has(date.getDay())
+    dayMatches(fields, date.getDate(), date.getDay())
   );
 }
 
@@ -202,8 +215,7 @@ export function cronMatchesInTimezone(
   return (
     fields.minutes.has(tz.minute) &&
     fields.hours.has(tz.hour) &&
-    fields.daysOfMonth.has(tz.dayOfMonth) &&
     fields.months.has(tz.month) &&
-    fields.daysOfWeek.has(tz.dayOfWeek)
+    dayMatches(fields, tz.dayOfMonth, tz.dayOfWeek)
   );
 }
