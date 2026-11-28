@@ -163,7 +163,7 @@ export function Navbar({ projectId, projectName }: NavbarProps) {
           )}
         </div>
 
-        {/* Right Section: Search + Docs + User + Sign Out */}
+        {/* Right Section: Search + Settings + Docs + Sign Out */}
         <div className="flex items-center gap-2">
           {/* Search Bar (Cmd+K) */}
           <button
@@ -196,14 +196,6 @@ export function Navbar({ projectId, projectName }: NavbarProps) {
           >
             <BookOpen className="w-3.5 h-3.5" />
           </Link>
-
-          {/* User Profile */}
-          <div className="flex items-center gap-2 border border-border rounded-md pl-1.5 pr-3 py-1 text-xs font-medium">
-            <div className="w-5 h-5 rounded-full bg-primary text-primary-foreground text-[10px] flex items-center justify-center font-semibold">
-              A
-            </div>
-            <span className="text-foreground hidden sm:inline">Admin</span>
-          </div>
 
           {/* Sign out Button */}
           <button
