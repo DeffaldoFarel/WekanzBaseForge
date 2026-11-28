@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToasts, ToastHost } from "@/components/ui/toast";
-import { errorMessage } from "@/components/ui/load-error";
+import { errorMessage, LoadError } from "@/components/ui/load-error";
 import {
   FolderKanban,
   Plus,
@@ -105,24 +105,32 @@ function ProjectCard({
   return (
     <Link
       href={`/projects/${project.id}`}
-      className="group rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      className="group min-w-0 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
     >
       <Card className="p-5 hover:border-foreground/20 transition-colors flex flex-col justify-between h-full">
         <div>
-          <div className="flex justify-between items-start mb-4">
-            <div className="w-10 h-10 rounded-md bg-secondary flex items-center justify-center border border-border">
+          <div className="flex justify-between items-start gap-3 mb-4">
+            <div className="w-10 h-10 shrink-0 rounded-md bg-secondary flex items-center justify-center border border-border">
               <FolderKanban className="w-5 h-5 text-muted-foreground group-hover:text-foreground transition-colors" />
             </div>
-            <span className="font-mono text-[11px] text-muted-foreground bg-secondary px-2 py-0.5 rounded border border-border">
+            <span
+              className="min-w-0 truncate font-mono text-[11px] text-muted-foreground bg-secondary px-2 py-0.5 rounded border border-border"
+              title={project.id}
+            >
               {project.id}
             </span>
           </div>
 
-          <h3 className="text-base font-semibold text-foreground mb-1 flex items-center justify-between">
-            <span>{project.name}</span>
+          {/* min-w-0 + truncate: nama sampai 64 karakter tidak boleh
+              melebarkan kartu atau mendorong panah keluar. Nama lengkap
+              tetap bisa dibaca lewat tooltip. */}
+          <h3 className="text-base font-semibold text-foreground mb-1 flex items-center justify-between gap-2 min-w-0">
+            <span className="truncate min-w-0" title={project.name}>
+              {project.name}
+            </span>
             <ArrowRight
               aria-hidden="true"
-              className="w-4 h-4 opacity-0 group-hover:opacity-100 -translate-x-1 group-hover:translate-x-0 transition-all text-muted-foreground"
+              className="w-4 h-4 shrink-0 opacity-0 group-hover:opacity-100 -translate-x-1 group-hover:translate-x-0 transition-all text-muted-foreground"
             />
           </h3>
 
@@ -152,10 +160,10 @@ function ProjectCard({
                 <span className="text-[11px]">Loading stats…</span>
               </span>
             ) : (
-              /* Sebab ditampilkan, bukan sekadar "unavailable" — user tahu
-                 apakah ini masalah jaringan, izin, atau server mati. */
-              <span className="text-[11px] text-destructive/80" title={statsError || undefined}>
-                {statsError ? `Usage stats unavailable — ${statsError}` : "Usage stats unavailable"}
+              /* Sebab kegagalan tampil SEKALI di banner atas grid — bukan
+                 diulang merah di 24 kartu. Kartu cukup penanda tenang. */
+              <span className="text-[11px] text-muted-foreground/70" title={statsError || undefined}>
+                Stats unavailable
               </span>
             )}
           </div>
@@ -211,10 +219,14 @@ const MemoProjectCard = memo(ProjectCard);
 // re-render di setiap keystroke).
 function CreateProjectForm({
   onCreate,
+  onEdit,
   creating,
   error,
 }: {
-  onCreate: (name: string) => void;
+  /** Resolve `true` hanya jika project benar-benar dibuat. */
+  onCreate: (name: string) => Promise<boolean>;
+  /** Dipanggil saat user mengubah nama — untuk menghapus error lama. */
+  onEdit: () => void;
   creating: boolean;
   error: string;
 }) {
@@ -222,10 +234,11 @@ function CreateProjectForm({
   return (
     <Card className="p-4 sm:p-5 mb-6">
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          onCreate(name);
-          setName("");
+          // Kosongkan input HANYA setelah berhasil: kalau server menolak,
+          // user cukup membetulkan nama, bukan mengetik ulang dari awal.
+          if (await onCreate(name)) setName("");
         }}
         className="flex flex-col sm:flex-row gap-3 items-center"
       >
@@ -239,7 +252,12 @@ function CreateProjectForm({
             placeholder="Enter new project name (e.g. ecommerce-api)..."
             value={name}
             maxLength={MAX_PROJECT_NAME}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (error) onEdit();
+            }}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "create-project-error" : undefined}
           />
         </div>
         <Button type="submit" className="h-10 px-5 w-full sm:w-auto shrink-0" disabled={creating || !name.trim()}>
@@ -256,7 +274,11 @@ function CreateProjectForm({
           )}
         </Button>
       </form>
-      {error && <p className="text-destructive text-xs font-medium mt-3">{error}</p>}
+      {error && (
+        <p id="create-project-error" role="alert" className="text-destructive text-xs font-medium mt-3">
+          {error}
+        </p>
+      )}
     </Card>
   );
 }
@@ -271,6 +293,10 @@ export default function ProjectsPage() {
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [listPending, setListPending] = useState(false);
+  // Gagal memuat daftar TIDAK boleh jatuh ke empty state "No projects yet" —
+  // itu terlihat seperti fakta. Simpan sebabnya dan tampilkan LoadError.
+  const [listError, setListError] = useState("");
+  const [listReloadKey, setListReloadKey] = useState(0);
   const [search, setSearch] = useState("");
   // Debounce: setiap keystroke tidak boleh jadi satu request ke server
   const [searchDebounced, setSearchDebounced] = useState("");
@@ -279,8 +305,9 @@ export default function ProjectsPage() {
   const [stats, setStats] = useState<Record<string, ProjectStatsSummary>>({});
   const [statsPending, setStatsPending] = useState(false);
   const [statsError, setStatsError] = useState("");
+  const [statsReloadKey, setStatsReloadKey] = useState(0);
 
-  const { toasts, success: toastSuccess, error: toastError, dismiss } = useToasts();
+  const { toasts, success: toastSuccess, dismiss } = useToasts();
 
   useEffect(() => {
     const t = setTimeout(() => setSearchDebounced(search), 250);
@@ -308,10 +335,11 @@ export default function ProjectsPage() {
         setProjects(res.projects);
         setTotal(res.total);
         setTotalPages(res.totalPages);
+        setListError("");
       })
       .catch((err) => {
         if (ac.signal.aborted) return;
-        toastError(err instanceof Error ? err.message : "Failed to load projects");
+        setListError(errorMessage(err, "Failed to load projects"));
       })
       .finally(() => {
         if (!ac.signal.aborted) {
@@ -320,7 +348,7 @@ export default function ProjectsPage() {
         }
       });
     return () => ac.abort();
-  }, [page, searchDebounced, sort, router, toastError]);
+  }, [page, searchDebounced, sort, router, listReloadKey]);
 
   // ─── Stats untuk kartu yang TAMPIL — satu request untuk seluruh halaman ───
   const visibleIds = useMemo(() => projects.map((p) => p.id), [projects]);
@@ -353,7 +381,7 @@ export default function ProjectsPage() {
         if (!ac.signal.aborted) setStatsPending(false);
       });
     return () => ac.abort();
-  }, [visibleIdsKey]);
+  }, [visibleIdsKey, statsReloadKey]);
 
   const resetToFirstPage = useCallback(() => {
     setPage(1);
@@ -361,12 +389,25 @@ export default function ProjectsPage() {
     setSearchDebounced("");
   }, []);
 
-  async function handleCreate(projectName: string) {
+  const clearCreateError = useCallback(() => setError(""), []);
+
+  // Tombol paginasi ada di bawah grid — tanpa scroll, user mendarat di dasar
+  // halaman baru dan harus menggulir naik sendiri untuk melihat kartu pertama.
+  const goToPage = useCallback(
+    (next: number) => {
+      setPage(Math.min(Math.max(next, 1), totalPages));
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
+    },
+    [totalPages],
+  );
+
+  async function handleCreate(projectName: string): Promise<boolean> {
     const trimmed = projectName.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
     if (trimmed.length > MAX_PROJECT_NAME) {
       setError(`Project name is too long (max ${MAX_PROJECT_NAME} characters).`);
-      return;
+      return false;
     }
     setCreating(true);
     setError("");
@@ -375,7 +416,7 @@ export default function ProjectsPage() {
       // Project pertama: langsung masuk ke studio (guided onboarding)
       if (total === 0) {
         router.push(`/projects/${p.id}`);
-        return;
+        return true;
       }
       toastSuccess(`Project "${p.name}" created.`);
       // Sumber kebenaran urutan & total ada di server. Kalau user sedang
@@ -390,11 +431,13 @@ export default function ProjectsPage() {
         setSort("newest");
         resetToFirstPage();
       }
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to create project";
       // Satu pesan di satu tempat: inline untuk konteks form, tanpa toast
       // duplikat yang mengatakan hal yang sama.
       setError(msg);
+      return false;
     } finally {
       setCreating(false);
     }
@@ -484,7 +527,12 @@ export default function ProjectsPage() {
 
         {/* Create Project Card Form — komponen terpisah: ketikan di sini
             tidak me-render ulang kartu project */}
-        <CreateProjectForm onCreate={handleCreate} creating={creating} error={error} />
+        <CreateProjectForm
+          onCreate={handleCreate}
+          onEdit={clearCreateError}
+          creating={creating}
+          error={error}
+        />
 
         {/* Status hasil untuk screen reader — jumlah yang berubah tanpa
             pengumuman adalah kegagalan a11y umum di list terfilter */}
@@ -494,8 +542,20 @@ export default function ProjectsPage() {
             : `${total} project${total === 1 ? "" : "s"} found${searchDebounced ? ` for ${searchDebounced}` : ""}`}
         </p>
 
+        {/* Error dicek SEBELUM empty state — kegagalan tidak boleh menyamar
+            jadi "No projects yet". Kalau daftar lama masih ada (mis. gagal
+            pindah halaman), banner tampil di atasnya dan grid tetap terlihat. */}
+        {listError && (
+          <LoadError
+            className="mb-4"
+            message={listError}
+            onRetry={() => setListReloadKey((k) => k + 1)}
+            retrying={listPending}
+          />
+        )}
+
         {/* Project Grid / Empty State */}
-        {projects.length === 0 ? (
+        {listError && projects.length === 0 ? null : projects.length === 0 ? (
           search.trim() ? (
             /* Kasus A: User mencari kata tertentu, tetapi tidak ada hasil yang cocok */
             <Card className="p-12 text-center border-dashed">
@@ -528,6 +588,18 @@ export default function ProjectsPage() {
             </Card>
           )
         ) : (
+          <>
+          {/* Stats bersifat pelengkap: kegagalannya diberi satu banner kecil
+              dengan sebab + retry, daftar project tetap utuh di bawahnya. */}
+          {statsError && !listError && (
+            <LoadError
+              variant="inline"
+              className="mb-4"
+              message={`Usage stats unavailable — ${statsError}`}
+              onRetry={() => setStatsReloadKey((k) => k + 1)}
+              retrying={statsPending}
+            />
+          )}
           <div
             className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 transition-opacity ${
               listPending ? "opacity-60" : "opacity-100"
@@ -543,6 +615,7 @@ export default function ProjectsPage() {
               />
             ))}
           </div>
+          </>
         )}
 
         {/* ─── Paginasi ─── */}
@@ -563,7 +636,7 @@ export default function ProjectsPage() {
                 variant="outline"
                 className="h-9 px-3"
                 disabled={page <= 1 || listPending}
-                onClick={() => setPage((p) => Math.max(p - 1, 1))}
+                onClick={() => goToPage(page - 1)}
               >
                 <ChevronLeft aria-hidden="true" className="w-4 h-4" />
                 <span>Previous</span>
@@ -575,7 +648,7 @@ export default function ProjectsPage() {
                 variant="outline"
                 className="h-9 px-3"
                 disabled={page >= totalPages || listPending}
-                onClick={() => setPage((p) => Math.min(p + 1, totalPages))}
+                onClick={() => goToPage(page + 1)}
               >
                 <span>Next</span>
                 <ChevronRight aria-hidden="true" className="w-4 h-4" />
