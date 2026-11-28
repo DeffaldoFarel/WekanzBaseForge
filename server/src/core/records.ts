@@ -210,6 +210,25 @@ export async function createMultipartRecord(
   assertNotView(meta);
   const parts = await parseRecordMultipart(body, contentType);
   const customId = availableCustomId(db, meta.name, parts.fields.id);
+
+  // Pre-flight izin SEBELUM file ditulis: dulu file disimpan dulu lalu
+  // createRule dicek di createRecord → pemanggil tanpa izin (bahkan anonim
+  // di collection admin-only) tetap memicu penulisan hingga ~105MB.
+  // Field file diwakili nama aslinya agar rule yang merujuknya tetap terevaluasi.
+  const preview: Record<string, unknown> = { ...parts.fields };
+  delete preview.id;
+  const fmap = fieldMap(meta);
+  for (const file of parts.files) {
+    const field = fmap.get(file.fieldName);
+    if ((field?.options?.maxSelect ?? 1) > 1) {
+      const list = Array.isArray(preview[file.fieldName]) ? (preview[file.fieldName] as string[]) : [];
+      preview[file.fieldName] = [...list, file.filename];
+    } else {
+      preview[file.fieldName] = file.filename;
+    }
+  }
+  assertCreateAllowed(meta, preview, reqCtx);
+
   const id = customId ?? generateId();
   const uploaded: string[] = [];
 
@@ -232,6 +251,49 @@ export async function createMultipartRecord(
     } catch (cleanupErr) {
       console.warn('[storage] multipart create cleanup failed:', cleanupErr);
     }
+    throw err;
+  }
+}
+
+/**
+ * PATCH multipart: simpan file baru lalu updateRecord. Kalau penyimpanan
+ * berikutnya ATAU updateRecord gagal (validasi, backendManaged, constraint),
+ * file yang baru ditulis dihapus lagi — dulu tertinggal sebagai orphan yang
+ * terus memakan kuota storage. Nama tersimpan selalu unik (adapter tidak
+ * pernah menimpa), jadi pembersihan tidak menyentuh file lama record.
+ * Pemanggil tetap wajib menjalankan checkUpdateAccess lebih dulu.
+ */
+export async function updateMultipartRecord(
+  db: DatabaseSync,
+  projectId: string,
+  meta: CollectionMeta,
+  id: string,
+  body: Buffer,
+  contentType: string,
+  reqCtx?: RequestContext
+): Promise<{ record: ForgeRecord | null; data: Record<string, unknown> }> {
+  assertNotView(meta);
+  const parts = await parseRecordMultipart(body, contentType);
+  const uploaded: string[] = [];
+  const cleanup = async (): Promise<void> => {
+    try {
+      await deleteRecordFiles(db, projectId, id, uploaded);
+    } catch (cleanupErr) {
+      console.warn('[storage] multipart update cleanup failed:', cleanupErr);
+    }
+  };
+
+  try {
+    const data = await storeMultipartRecordData(projectId, meta, parts, async (file) => {
+      const stored = await saveFile(projectId, id, file.filename, file.data, file.contentType);
+      uploaded.push(stored);
+      return stored;
+    }, db);
+    const record = updateRecord(db, meta.name, id, data, reqCtx);
+    if (!record) await cleanup(); // record hilang di tengah jalan → file tak dirujuk
+    return { record, data };
+  } catch (err) {
+    await cleanup();
     throw err;
   }
 }
@@ -491,6 +553,47 @@ function availableCustomId(db: DatabaseSync, collection: string, value: unknown)
   return value;
 }
 
+/**
+ * Gerbang izin CREATE untuk END USER (reqCtx undefined = admin/service → lolos).
+ * Dipakai createRecordInternal DAN pre-flight createMultipartRecord, supaya
+ * pemanggil tanpa izin ditolak SEBELUM file apa pun ditulis ke disk.
+ */
+function assertCreateAllowed(
+  meta: CollectionMeta,
+  data: Record<string, unknown>,
+  reqCtx: RequestContext | undefined
+): void {
+  if (reqCtx === undefined) return;
+
+  // User-owned base records must derive their owner from the authenticated
+  // principal, not from a client-controlled body alone. This guard also covers
+  // collections with an accidentally permissive createRule; service/admin
+  // calls (undefined reqCtx) keep their explicitly privileged import path.
+  if (meta.type !== 'auth' && hasUserIdOwnerRule(meta)) {
+    if (!reqCtx.auth?.id || data.userId !== reqCtx.auth.id) {
+      throw new ForbiddenError('Record userId must match the authenticated user');
+    }
+  }
+
+  // ── M11: createRule dievaluasi terhadap DATA yang dikirim ──
+  const cRule = ruleFor(meta, 'createRule');
+  if (cRule === null) {
+    throw new ForbiddenError();
+  }
+  if (cRule.trim() !== '' && !evaluateRuleOnData(cRule, data, reqCtx)) {
+    throw new ForbiddenError();
+  }
+  // Backend-managed fields (options.backendManaged) are owned by functions
+  // /admin — an end user must not forge them (audit: missions.generalStatus).
+  const fmap = fieldMap(meta);
+  for (const [key, value] of Object.entries(data)) {
+    const field = fmap.get(key);
+    if (field?.options?.backendManaged && value !== undefined && value !== null) {
+      throw new ForbiddenError(`Field '${key}' is managed by the backend and cannot be set by an end user`);
+    }
+  }
+}
+
 function createRecordInternal(
   db: DatabaseSync,
   collection: string,
@@ -518,35 +621,7 @@ function createRecordInternal(
   const customId = availableCustomId(db, collection, data.id);
   if (customId !== undefined) delete data.id;
 
-  // User-owned base records must derive their owner from the authenticated
-  // principal, not from a client-controlled body alone. This guard also covers
-  // collections with an accidentally permissive createRule; service/admin
-  // calls (undefined reqCtx) keep their explicitly privileged import path.
-  if (reqCtx !== undefined && meta.type !== 'auth' && hasUserIdOwnerRule(meta)) {
-    if (!reqCtx.auth?.id || data.userId !== reqCtx.auth.id) {
-      throw new ForbiddenError('Record userId must match the authenticated user');
-    }
-  }
-
-  // ── M11: createRule dievaluasi terhadap DATA yang dikirim ──
-  // Hanya untuk END USER — admin (reqCtx undefined) selalu bypass.
-  const cRule = ruleFor(meta, 'createRule');
-  if (reqCtx !== undefined) {
-    if (cRule === null) {
-      throw new ForbiddenError();
-    }
-    if (cRule.trim() !== '' && !evaluateRuleOnData(cRule, data, reqCtx)) {
-      throw new ForbiddenError();
-    }
-    // Backend-managed fields (options.backendManaged) are owned by functions
-    // /admin — an end user must not forge them (audit: missions.generalStatus).
-    for (const [key, value] of Object.entries(data)) {
-      const field = fmap.get(key);
-      if (field?.options?.backendManaged && value !== undefined && value !== null) {
-        throw new ForbiddenError(`Field '${key}' is managed by the backend and cannot be set by an end user`);
-      }
-    }
-  }
+  assertCreateAllowed(meta, data, reqCtx);
 
   // ── Validasi setiap field yang dikirim user ──
   const isAuth = meta.type === 'auth';

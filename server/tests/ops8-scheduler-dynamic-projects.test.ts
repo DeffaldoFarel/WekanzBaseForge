@@ -80,9 +80,9 @@ describe('Ops-8: Dynamic Project Discovery in Scheduler', () => {
     scheduler.resetRunHistory();
     scheduler.forceTick();
 
-    const executed = await waitFor(() => scheduler.lastRuns.has('early_cron'));
+    const executed = await waitFor(() => scheduler.getLastRun('early_cron', pid1) !== undefined);
     assert.ok(executed, 'early_cron harus dieksekusi');
-    const run = scheduler.lastRuns.get('early_cron');
+    const run = scheduler.getLastRun('early_cron', pid1);
     assert.equal(run?.ok, true);
   });
 
@@ -104,9 +104,9 @@ describe('Ops-8: Dynamic Project Discovery in Scheduler', () => {
     scheduler.resetRunHistory();
     scheduler.forceTick();
 
-    const executed = await waitFor(() => scheduler.lastRuns.has('late_cron'));
+    const executed = await waitFor(() => scheduler.getLastRun('late_cron', pid2) !== undefined);
     assert.ok(executed, 'late_cron di project baru harus dieksekusi tanpa restart scheduler');
-    const run = scheduler.lastRuns.get('late_cron');
+    const run = scheduler.getLastRun('late_cron', pid2);
     assert.equal(run?.ok, true);
   });
 
@@ -128,7 +128,7 @@ describe('Ops-8: Dynamic Project Discovery in Scheduler', () => {
 
     // Tunggu sejenak untuk memastikan tidak ada race condition
     await new Promise((r) => setTimeout(r, 150));
-    assert.equal(scheduler.lastRuns.get('disabled_late_cron'), undefined, 'disabled function tidak boleh jalan');
+    assert.equal(scheduler.getLastRun('disabled_late_cron', pid3), undefined, 'disabled function tidak boleh jalan');
   });
 
   test('Ops-8: backward-compatibility — customProviders tetap dihormati jika di-pass eksplisit', async () => {

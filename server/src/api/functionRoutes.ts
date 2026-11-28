@@ -36,7 +36,7 @@ import { listExecutions, clearExecutions } from '../core/executionLog.js';
 import { checkRateLimit } from '../auth/rateLimiter.js';
 import { clientIpFromRequest } from '../auth/clientIp.js';
 import type { RequestContext } from '../core/query/sqlBuilder.js';
-import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { validateToken } from '../platform/adminAuth.js';
 
 // Helper: auth end user dari Bearer JWT (anonymous → auth: null)
@@ -45,7 +45,7 @@ async function resolveUserAuth(req: { headers: { authorization?: string }; param
   const auth = req.headers.authorization;
   const bearer = auth?.startsWith('Bearer ') ? auth.slice(7) : null;
   if (!bearer || validateToken(bearer)) return null; // admin token → tidak dipakai sebagai user
-  const result = await verifyToken(bearer, req.params.pid);
+  const result = await verifyProjectUserToken(bearer, req.params.pid);
   if (result.valid && result.payload) {
     return { id: String(result.payload.sub ?? ''), email: String(result.payload.email ?? '') };
   }

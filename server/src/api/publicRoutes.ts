@@ -7,10 +7,10 @@
 // 2. /api/admin/projects/:pid/collections/:name/rules → admin atur rules
 // ============================================================================
 
-import { Router, type ForgeRequest } from '../core/router.js';
+import { Router, acceptsMultipart, type ForgeRequest } from '../core/router.js';
 import { getProjectDb } from '../core/projectDbManager.js';
 import { requireAdmin, validateToken } from '../platform/adminAuth.js';
-import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { updateCollectionRules, getCollectionByName, createViewCollection } from '../core/schema.js';
 import { exportCollection, importCollection } from '../core/collectionJson.js';
 import {
@@ -24,7 +24,7 @@ import {
   ViewWriteError,
   DuplicateIdError,
   DuplicateEmailError,
-  multipartToRecordData,
+  updateMultipartRecord,
   cleanupReplacedFiles,
   cleanupAllRecordFiles,
   checkUpdateAccess, // AUD-4-01: pre-flight gate PATCH multipart
@@ -52,28 +52,6 @@ import { vectorSearch, VectorSearchOptions } from '../core/vectorSearch.js'; // 
 
 type MultipartRequest = ForgeRequest & { isMultipart?: boolean; rawBody?: Buffer };
 
-// M14: siapkan data update dari body JSON atau multipart.
-async function prepareBodyData(
-  req: MultipartRequest,
-  db: DatabaseSync,
-  projectId: string,
-  collectionName: string,
-  recordId: string
-): Promise<Record<string, unknown>> {
-  if (req.isMultipart && req.rawBody) {
-    const meta = getCollectionByName(db, collectionName);
-    if (!meta) throw new Error(`Collection '${collectionName}' not found`);
-    return await multipartToRecordData(
-      projectId,
-      meta,
-      recordId,
-      req.rawBody,
-      req.headers['content-type'] ?? '',
-      db
-    );
-  }
-  return (req.body ?? {}) as Record<string, unknown>;
-}
 
 // Admin token = token sesi admin. Kita bedakan dengan cek session store.
 function isAdminToken(token: string): boolean {
@@ -378,7 +356,7 @@ export function createPublicRouter(): Router {
   });
 
   // POST create
-  router.post('/api/p/:pid/collections/:name/records', async (req, res) => {
+  router.post('/api/p/:pid/collections/:name/records', acceptsMultipart, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       const reqCtx = await resolveEndUserCtx(req, db, { pid: req.params.pid, write: true });
@@ -452,14 +430,14 @@ export function createPublicRouter(): Router {
   });
 
   // PATCH update
-  router.patch('/api/p/:pid/collections/:name/records/:id', async (req, res) => {
+  router.patch('/api/p/:pid/collections/:name/records/:id', acceptsMultipart, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       const reqCtx = await resolveEndUserCtx(req, db, { pid: req.params.pid, write: true });
       const meta = getCollectionByName(db, req.params.name);
       if (!meta) throw new Error(`Collection '${req.params.name}' not found`);
 
-      // AUD-4-01: multipart PATCH MENULIS FILE ke disk di dalam prepareBodyData —
+      // AUD-4-01: multipart PATCH MENULIS FILE ke disk (updateMultipartRecord) —
       // validasi eksistensi record + updateRule SEBELUM parsing multipart.
       // Sebelumnya rid hasil decode %2F ('../..') menulis file DI LUAR storage
       // root (dan caller tanpa izin meninggalkan orphan) sebelum updateRecord
@@ -478,9 +456,19 @@ export function createPublicRouter(): Router {
 
       // M14: snapshot file lama SEBELUM update (untuk cleanup yang diganti)
       const oldRecord = access.existing;
-      const body = await prepareBodyData(req, db, req.params.pid, req.params.name, req.params.id);
-
-      const record = updateRecord(db, req.params.name, req.params.id, body, reqCtx);
+      // Multipart: updateMultipartRecord menghapus file yang baru ditulis bila
+      // update gagal (dulu tertinggal sebagai orphan pemakan kuota).
+      const { isMultipart, rawBody } = req as MultipartRequest;
+      let body: Record<string, unknown>;
+      let record;
+      if (isMultipart && rawBody) {
+        ({ record, data: body } = await updateMultipartRecord(
+          db, req.params.pid, meta, req.params.id, rawBody, req.headers['content-type'] ?? '', reqCtx
+        ));
+      } else {
+        body = (req.body ?? {}) as Record<string, unknown>;
+        record = updateRecord(db, req.params.name, req.params.id, body, reqCtx);
+      }
       if (!record) {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Record not found' } });
         return;
@@ -626,7 +614,7 @@ async function resolveEndUserCtx(
     if (isAdminToken(bearer)) {
       return undefined as unknown as RequestContext; // admin → bypass (jangan dipakai)
     }
-    const result = await verifyToken(bearer, opts.pid);
+    const result = await verifyProjectUserToken(bearer, opts.pid ?? '');
     if (result.valid && result.payload) {
       return {
         auth: {

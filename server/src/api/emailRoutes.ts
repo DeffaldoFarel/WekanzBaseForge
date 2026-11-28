@@ -29,7 +29,7 @@ import { getProject } from '../core/platformDb.js';
 import { checkRateLimit } from '../auth/rateLimiter.js';
 import { clientIpFromRequest as clientIp } from '../auth/clientIp.js';
 import { apiBaseUrl, validateRedirectTarget } from '../core/redirects.js';
-import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { revokeAllUserTokens } from '../auth/tokens.js';
 import { initAuthUsersTable, findAuthUserByEmail, findAuthUserById, changeAuthUserPassword } from '../auth/users.js';
 import { createEmailToken, consumeEmailToken, initEmailTokensTable } from '../auth/emailTokens.js';
@@ -127,7 +127,7 @@ async function sendActionEmail(
 async function resolveAuthUser(db: DatabaseSync, req: { headers: Record<string, unknown>; params: Record<string, string> }): Promise<string | null> {
   const auth = String(req.headers['authorization'] ?? '');
   if (!auth.startsWith('Bearer ')) return null;
-  const result = await verifyToken(auth.slice(7), req.params.pid);
+  const result = await verifyProjectUserToken(auth.slice(7), req.params.pid);
   if (!result.valid || !result.payload?.sub) return null;
   return result.payload.sub;
 }

@@ -32,6 +32,7 @@ import {
   AuthUserDisabledError,
 } from '../auth/tokens.js';
 import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { checkRateLimit, secondsUntilReset } from '../auth/rateLimiter.js';
 import { clientIpFromRequest as clientIp } from '../auth/clientIp.js';
 import { apiBaseUrl } from '../core/redirects.js';
@@ -355,7 +356,7 @@ export function createProjectAuthRouter(): Router {
       return;
     }
 
-    const result = await verifyToken(token, req.params.pid);
+    const result = await verifyProjectUserToken(token, req.params.pid);
     if (!result.valid) {
       const reason = result.reason === 'expired' ? 'Token kedaluwarsa' : 'Invalid token';
       res.status(401).json({ error: { code: 'UNAUTHORIZED', message: reason } });
@@ -397,7 +398,7 @@ export function createProjectAuthRouter(): Router {
       return;
     }
 
-    const result = await verifyToken(token, req.params.pid);
+    const result = await verifyProjectUserToken(token, req.params.pid);
     if (!result.valid || !result.payload) {
       const reason = result.reason === 'expired' ? 'Token kedaluwarsa' : 'Invalid token';
       res.status(401).json({ error: { code: 'UNAUTHORIZED', message: reason } });

@@ -24,7 +24,7 @@ import { requireAdmin } from '../platform/adminAuth.js';
 import { getProjectDb } from '../core/projectDbManager.js';
 import { checkRateLimit } from '../auth/rateLimiter.js';
 import { clientIpFromRequest as clientIp } from '../auth/clientIp.js';
-import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { issueTokens, AuthUserDisabledError } from '../auth/tokens.js';
 import { respondUserDisabled } from './authRoutes.js';
 import { initAuthUsersTable, findAuthUserById } from '../auth/users.js';
@@ -61,7 +61,7 @@ async function requireUserId(req: { headers: { authorization?: string }; params:
   const auth = req.headers.authorization;
   const bearer = auth?.startsWith('Bearer ') ? auth.slice(7) : null;
   if (!bearer || bearer.startsWith('bf_')) return null; // API key ≠ flow user MFA
-  const result = await verifyToken(bearer, req.params.pid);
+  const result = await verifyProjectUserToken(bearer, req.params.pid);
   return result.valid && result.payload?.sub ? String(result.payload.sub) : null;
 }
 

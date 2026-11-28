@@ -68,6 +68,15 @@ export interface RealtimeClient {
   ip?: string;
   subs: Map<string, Subscription>;
   connectedAt: number;
+  /** Epoch ms `exp` access token end user yang mengautentikasi koneksi ini.
+   *  Lewat batas ini koneksi DITUTUP (tidak lagi menerima event privat
+   *  selamanya); SDK reconnect + sync ulang dengan token hasil refresh. */
+  authExpiresAt?: number;
+}
+
+/** Koneksi end user yang token-nya sudah kedaluwarsa. */
+function authExpired(client: RealtimeClient, now = Date.now()): boolean {
+  return client.authExpiresAt !== undefined && now >= client.authExpiresAt;
 }
 
 export type RealtimeAction = 'create' | 'update' | 'delete';
@@ -95,7 +104,13 @@ class RealtimeHub {
   // TRUST_PROXY semua koneksi tampak berasal dari IP privat proxy tunggal —
   // membatasinya = memutus seluruh produksi. Per-project & global tetap
   // melindungi skenario itu.
-  connect(res: ServerResponse, auth: RequestContext | undefined, projectId: string, ip?: string): RealtimeClient | null {
+  connect(
+    res: ServerResponse,
+    auth: RequestContext | undefined,
+    projectId: string,
+    ip?: string,
+    authExpiresAt?: number
+  ): RealtimeClient | null {
     const maxGlobal = envLimit('REALTIME_MAX_CONN_GLOBAL', 1000);
     if (this.clients.size >= maxGlobal) return null;
 
@@ -134,7 +149,9 @@ class RealtimeHub {
     });
     res.flushHeaders?.();
 
-    const client: RealtimeClient = { id, res, auth, projectId, ip, subs: new Map(), connectedAt: Date.now() };
+    const client: RealtimeClient = {
+      id, res, auth, projectId, ip, subs: new Map(), connectedAt: Date.now(), authExpiresAt,
+    };
     this.clients.set(id, client);
 
     // Kirim PB_CONNECT — client akan pakai id ini untuk subscribe
@@ -145,6 +162,11 @@ class RealtimeHub {
     // membaca tetap menumpuk buffer pelan-pelan; cek plafon juga di sini.
     const ping = setInterval(() => {
       try {
+        if (authExpired(client)) {
+          res.end(); // token kedaluwarsa → SDK reconnect dengan token segar
+          clearInterval(ping);
+          return;
+        }
         if (res.writableLength > maxBufferedBytes()) {
           res.destroy();
           clearInterval(ping);
@@ -212,13 +234,35 @@ class RealtimeHub {
   setClientAuth(
     clientId: string,
     auth: RequestContext | undefined,
-    expectedProjectId?: string
+    expectedProjectId?: string,
+    authExpiresAt?: number
   ): boolean {
     const client = this.clients.get(clientId);
     if (!client) return false;
     if (expectedProjectId !== undefined && client.projectId !== expectedProjectId) return false;
     client.auth = auth;
+    client.authExpiresAt = authExpiresAt;
     return true;
+  }
+
+  /**
+   * Tutup semua koneksi realtime milik satu end user di project tertentu —
+   * dipanggil saat admin menonaktifkan atau menghapus user. Dulu koneksi
+   * yang sudah terautentikasi tetap menerima event selamanya.
+   */
+  disconnectUser(projectId: string, userId: string): number {
+    let closed = 0;
+    for (const client of this.clients.values()) {
+      if (client.projectId !== projectId || client.auth?.auth?.id !== userId) continue;
+      this.clients.delete(client.id);
+      try {
+        client.res.end();
+      } catch {
+        // sudah tertutup
+      }
+      closed++;
+    }
+    return closed;
   }
 
   // ── Ops-6: bulk sync — GANTI seluruh subscription set (semantik PocketBase) ──
@@ -263,6 +307,18 @@ class RealtimeHub {
     for (const client of this.clients.values()) {
       // Project scope — koneksi project lain tidak berhak atas event ini.
       if (client.projectId !== projectId) continue;
+
+      // Token end user kedaluwarsa → jangan kirim event lagi; tutup koneksi
+      // (dicek di sini juga, bukan hanya di ping 30s, agar tidak ada jeda bocor).
+      if (authExpired(client)) {
+        this.clients.delete(client.id);
+        try {
+          client.res.end();
+        } catch {
+          // sudah tertutup
+        }
+        continue;
+      }
 
       for (const sub of client.subs.values()) {
         if (sub.collection !== meta.name) continue;

@@ -59,6 +59,16 @@ interface Route {
   handler: Handler;
 }
 
+const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
+const MAX_MULTIPART_BODY_BYTES = 105 * 1024 * 1024;
+
+/**
+ * Penanda route yang menerima upload multipart besar (hingga 105MB). Route
+ * lain dibatasi 10MB walau Content-Type-nya multipart — jadi upload besar
+ * hanya bisa diarahkan ke endpoint yang memang memprosesnya.
+ */
+export const acceptsMultipart: Middleware = () => true;
+
 // ─── The Router ─────────────────────────────────────────────────────────────
 
 export class Router {
@@ -155,68 +165,12 @@ export class Router {
 
     const res = makeResponse(rawRes);
 
-    // Baca body (jika ada). Perhatikan: body datang sebagai STREAM —
-    // kita harus mengumpulkannya chunk demi chunk. Inilah yang disembunyikan
-    // express.json() darimu selama ini!
-    //
-    // M14: kalau Content-Type = multipart/form-data → simpan Buffer mentah
-    // + informasi multipart di req (parser dijalankan oleh handler yang
-    // butuh — supaya endpoint JSON tidak membayar biaya parsing).
-    let body: unknown = undefined;
-    let rawBody: Buffer | undefined;
-    const contentTypeHeader = String(rawReq.headers['content-type'] ?? '');
-    const isMultipart = contentTypeHeader.startsWith('multipart/form-data');
-    if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
-      const maxLimit = isMultipart ? 105 * 1024 * 1024 : 10 * 1024 * 1024;
-      try {
-        rawBody = await readRawBody(rawReq, maxLimit);
-      } catch (err: unknown) {
-        const isTooLarge = (err as { code?: string })?.code === 'PAYLOAD_TOO_LARGE';
-        res.status(isTooLarge ? 413 : 400).json({
-          error: {
-            code: isTooLarge ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
-            message: isTooLarge
-              ? `Request body exceeds size limit (${Math.round(maxLimit / 1024 / 1024)}MB)`
-              : 'Failed to read request body',
-          },
-        });
-        return;
-      }
-
-      if (!isMultipart && rawBody.length > 0) {
-        try {
-          const text = rawBody.toString('utf-8');
-          body = JSON.parse(text);
-        } catch {
-          // M23-hardening: JSON rusak dulu = 400 rapi, BUKAN throw —
-          // throw di sini jadi unhandled rejection & MEMATIKAN server
-          // (satu request = satu DoS).
-          res.status(400).json({
-            error: { code: 'INVALID_JSON', message: 'Request body is not valid JSON' },
-          });
-          return;
-        }
-      }
-    }
-
-    const req: ForgeRequest = {
-      method,
-      path,
-      params: {},
-      query: url.searchParams,
-      headers: rawReq.headers,
-      body,
-      raw: rawReq,
-    };
-    // M14: lampirkan buffer mentah + flag multipart (ekstensi request)
-    (req as ForgeRequest & { rawBody?: Buffer; isMultipart?: boolean }).rawBody = rawBody;
-    (req as ForgeRequest & { rawBody?: Buffer; isMultipart?: boolean }).isMultipart = isMultipart;
-
     // M24: instrumentasi metrics (request & bandwidth per project).
     // Cara hitung bytesOut: bungkus write/end dari response mentah —
     // mencakup res.json(), file streaming (M14), SSE (M13), semuanya.
     // Pencatatan terjadi di event 'finish' (setelah response selesai),
     // jadi handler tidak menanggung biaya apa pun.
+    let rawBody: Buffer | undefined;
     let bytesOut = 0;
     const trackChunk = (chunk: unknown): void => {
       if (typeof chunk === 'string') bytesOut += Buffer.byteLength(chunk);
@@ -243,6 +197,20 @@ export class Router {
       }
     });
 
+    const contentTypeHeader = String(rawReq.headers['content-type'] ?? '');
+    const isMultipart = contentTypeHeader.startsWith('multipart/form-data');
+    const req: ForgeRequest = {
+      method,
+      path,
+      params: {},
+      query: url.searchParams,
+      headers: rawReq.headers,
+      body: undefined,
+      raw: rawReq,
+    };
+    // M14: flag multipart (ekstensi request); rawBody dilampirkan setelah dibaca
+    (req as ForgeRequest & { isMultipart?: boolean }).isMultipart = isMultipart;
+
     try {
       // Jalankan middleware global dulu
       for (const mw of this.globalMiddlewares) {
@@ -250,7 +218,10 @@ export class Router {
         if (!proceed) return; // middleware menghentikan request
       }
 
-      // Cari route yang cocok
+      // Cari route yang cocok — SEBELUM membaca body. Dulu body (sampai 105MB
+      // multipart) dibaca penuh ke memori untuk SETIAP POST/PATCH/PUT, termasuk
+      // ke route yang tidak ada dan sebelum auth. Body yang tidak dibaca
+      // dibuang node:http (_dump) tanpa di-buffer saat response selesai.
       const pathSegments = path.split('/').filter(Boolean);
       for (const route of this.routes) {
         if (route.method !== method) continue;
@@ -260,10 +231,17 @@ export class Router {
 
         req.params = params;
 
-        // Jalankan middleware khusus route (misalnya requireAuth)
+        // Jalankan middleware khusus route (misalnya requireAdmin) — juga
+        // sebelum body dibaca: request tanpa izin ditolak tanpa buffering.
         for (const mw of route.middlewares) {
           const proceed = await mw(req, res);
           if (!proceed) return;
+        }
+
+        // Hanya method ber-body yang menunggu stream (GET tetap sinkron
+        // sampai handler — tanpa await tambahan).
+        if (method === 'POST' || method === 'PATCH' || method === 'PUT') {
+          if (!(await this.readBody(rawReq, req, res, route, isMultipart, (b) => { rawBody = b; }))) return;
         }
 
         await route.handler(req, res);
@@ -281,6 +259,60 @@ export class Router {
         });
       }
     }
+  }
+
+  // Baca body (jika ada). Perhatikan: body datang sebagai STREAM —
+  // kita harus mengumpulkannya chunk demi chunk. Inilah yang disembunyikan
+  // express.json() darimu selama ini!
+  //
+  // M14: kalau Content-Type = multipart/form-data → simpan Buffer mentah
+  // + informasi multipart di req (parser dijalankan oleh handler yang
+  // butuh — supaya endpoint JSON tidak membayar biaya parsing).
+  // Batas 105MB HANYA untuk route bertanda acceptsMultipart; lainnya 10MB.
+  // Returns false bila response error sudah dikirim.
+  private async readBody(
+    rawReq: IncomingMessage,
+    req: ForgeRequest,
+    res: ForgeResponse,
+    route: Route,
+    isMultipart: boolean,
+    onRaw: (raw: Buffer) => void
+  ): Promise<boolean> {
+    const multipartRoute = route.middlewares.includes(acceptsMultipart);
+    const maxLimit = isMultipart && multipartRoute ? MAX_MULTIPART_BODY_BYTES : MAX_JSON_BODY_BYTES;
+    let rawBody: Buffer;
+    try {
+      rawBody = await readRawBody(rawReq, maxLimit);
+    } catch (err: unknown) {
+      const isTooLarge = (err as { code?: string })?.code === 'PAYLOAD_TOO_LARGE';
+      res.status(isTooLarge ? 413 : 400).json({
+        error: {
+          code: isTooLarge ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST',
+          message: isTooLarge
+            ? `Request body exceeds size limit (${Math.round(maxLimit / 1024 / 1024)}MB)`
+            : 'Failed to read request body',
+        },
+      });
+      return false;
+    }
+    onRaw(rawBody);
+    // M14: lampirkan buffer mentah (ekstensi request)
+    (req as ForgeRequest & { rawBody?: Buffer }).rawBody = rawBody;
+
+    if (!isMultipart && rawBody.length > 0) {
+      try {
+        req.body = JSON.parse(rawBody.toString('utf-8'));
+      } catch {
+        // M23-hardening: JSON rusak dulu = 400 rapi, BUKAN throw —
+        // throw di sini jadi unhandled rejection & MEMATIKAN server
+        // (satu request = satu DoS).
+        res.status(400).json({
+          error: { code: 'INVALID_JSON', message: 'Request body is not valid JSON' },
+        });
+        return false;
+      }
+    }
+    return true;
   }
 }
 

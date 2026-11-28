@@ -27,7 +27,7 @@ export interface TokenPayload {
 export interface VerifyResult {
   valid: boolean;
   payload?: TokenPayload;
-  reason?: 'malformed' | 'bad-signature' | 'expired' | 'invalid-claims';
+  reason?: 'malformed' | 'bad-signature' | 'expired' | 'invalid-claims' | 'disabled';
 }
 
 // ─── Secret management ───────────────────────────────────────────────────────

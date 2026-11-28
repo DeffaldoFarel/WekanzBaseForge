@@ -39,12 +39,23 @@ export function scheduleMatches(
   return cronMatchesInTimezone(fn.schedule, now, fn.timezone || 'UTC');
 }
 
+function lastRunKey(functionName: string, projectId?: string): string {
+  return projectId ? `${projectId}/${functionName}` : functionName;
+}
+
 class Scheduler {
   private timer: NodeJS.Timeout | null = null;
   private lastRunMinute = new Map<string, string>(); // `${dbName}:${minuteKey}` -> run marker per function+menit
   private customProviders: (() => DatabaseSync)[] | null = null;
-  // Log run terakhir per function (observability + test)
+  // Log run terakhir per function (observability + test). Kunci =
+  // lastRunKey(nama, projectId): nama function hanya unik DI DALAM project —
+  // dulu dikunci nama saja, sehingga "daily_report" di project A dan B saling
+  // menimpa. Provider kustom (test, tanpa projectId) tetap memakai nama saja.
   public lastRuns = new Map<string, { time: string; ok: boolean; error?: string; durationMs: number }>();
+
+  getLastRun(functionName: string, projectId?: string) {
+    return this.lastRuns.get(lastRunKey(functionName, projectId));
+  }
 
   // Dipanggil dari index.ts (tanpa argumen) atau test (dengan custom providers)
   start(dbProviders?: (() => DatabaseSync)[]): void {
@@ -192,7 +203,7 @@ class Scheduler {
         : undefined,
     })
       .then((result: FunctionRunResult) => {
-        this.lastRuns.set(fn.name, {
+        this.lastRuns.set(lastRunKey(fn.name, projectId), {
           time: now.toISOString(),
           ok: result.ok,
           error: result.error,

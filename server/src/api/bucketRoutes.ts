@@ -9,9 +9,9 @@
 // ============================================================================
 
 import fs from 'node:fs';
-import { Router, type ForgeRequest, type ForgeResponse } from '../core/router.js';
+import { Router, acceptsMultipart, type ForgeRequest, type ForgeResponse } from '../core/router.js';
 import { getProjectDb } from '../core/projectDbManager.js';
-import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { findAuthUserById } from '../auth/users.js';
 import { requireAdmin, validateToken } from '../platform/adminAuth.js';
 import { extractApiKey, resolveApiKey, ApiKeyError } from '../auth/apiKeys.js';
@@ -90,7 +90,7 @@ async function resolveBucketActor(
     throw new BucketAuthorizationError(401, 'UNAUTHORIZED', 'Authentication required');
   }
   if (validateToken(bearer)) return { kind: 'service' }; // platform admin
-  const result = await verifyToken(bearer, pid);
+  const result = await verifyProjectUserToken(bearer, pid);
   if (!result.valid || !result.payload?.sub) {
     throw new BucketAuthorizationError(401, 'UNAUTHORIZED', 'Invalid or expired token');
   }
@@ -127,7 +127,7 @@ export function createBucketRouter(): Router {
 
   // ─── UPLOAD (multipart) ───────────────────────────────────────────────────
 
-  router.post('/api/p/:pid/storage/upload', async (req, res) => {
+  router.post('/api/p/:pid/storage/upload', acceptsMultipart, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       const actor = await resolveBucketActor(req, db, req.params.pid, true);

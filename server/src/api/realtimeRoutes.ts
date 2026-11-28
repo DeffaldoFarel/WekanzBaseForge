@@ -32,7 +32,7 @@ import { Router } from '../core/router.js';
 import { getProjectDb } from '../core/projectDbManager.js';
 import { getCollectionByName } from '../core/schema.js';
 import { realtimeHub, MAX_REALTIME_SUBSCRIPTIONS } from '../core/realtime.js';
-import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { validateToken } from '../platform/adminAuth.js';
 import { clientIpFromRequest } from '../auth/clientIp.js';
 import type { RequestContext } from '../core/query/sqlBuilder.js';
@@ -50,7 +50,7 @@ const TOPIC_RE = /^([A-Za-z0-9_-]+)(?:\/([A-Za-z0-9_-]+|\*))?$/;
 type AuthResolution =
   | { kind: 'none' }
   | { kind: 'admin' }
-  | { kind: 'user'; reqCtx: RequestContext }
+  | { kind: 'user'; reqCtx: RequestContext; expiresAt?: number }
   | { kind: 'invalid' };
 
 function extractBearer(
@@ -65,7 +65,7 @@ function extractBearer(
 async function resolveAuth(bearer: string | null, pid: string): Promise<AuthResolution> {
   if (!bearer) return { kind: 'none' };
   if (validateToken(bearer)) return { kind: 'admin' };
-  const result = await verifyToken(bearer, pid);
+  const result = await verifyProjectUserToken(bearer, pid);
   if (result.valid && result.payload) {
     return {
       kind: 'user',
@@ -75,6 +75,8 @@ async function resolveAuth(bearer: string | null, pid: string): Promise<AuthReso
           email: String(result.payload.email ?? ''),
         },
       },
+      // exp token → koneksi ditutup saat kedaluwarsa (tidak terautentikasi selamanya)
+      expiresAt: typeof result.payload.exp === 'number' ? result.payload.exp * 1000 : undefined,
     };
   }
   return { kind: 'invalid' };
@@ -87,7 +89,7 @@ async function resolveAuth(bearer: string | null, pid: string): Promise<AuthReso
 // project lain tidak boleh di-upgrade dari sini.
 function upgradeClientAuth(clientId: string, resolved: AuthResolution, pid: string): void {
   if (resolved.kind === 'admin') realtimeHub.setClientAuth(clientId, undefined, pid);
-  else if (resolved.kind === 'user') realtimeHub.setClientAuth(clientId, resolved.reqCtx, pid);
+  else if (resolved.kind === 'user') realtimeHub.setClientAuth(clientId, resolved.reqCtx, pid, resolved.expiresAt);
 }
 
 export function createRealtimeRouter(): Router {
@@ -109,7 +111,11 @@ export function createRealtimeRouter(): Router {
     }
 
     let reqCtx: RequestContext | undefined;
-    if (resolved.kind === 'user') reqCtx = resolved.reqCtx;
+    let authExpiresAt: number | undefined;
+    if (resolved.kind === 'user') {
+      reqCtx = resolved.reqCtx;
+      authExpiresAt = resolved.expiresAt;
+    }
     else if (resolved.kind === 'none') reqCtx = { auth: null }; // anonymous
 
     // Koneksi terbuka — jangan res.json()! hub mengambil alih response.
@@ -117,7 +123,7 @@ export function createRealtimeRouter(): Router {
     // dikirim ke koneksi ini.
     // AUD-5-03: hub menolak koneksi melebihi limit (per-project/per-IP/global)
     // → 429 SEBELUM header SSE ditulis.
-    const client = realtimeHub.connect(res.raw, reqCtx, req.params.pid, clientIpFromRequest(req));
+    const client = realtimeHub.connect(res.raw, reqCtx, req.params.pid, clientIpFromRequest(req), authExpiresAt);
     if (!client) {
       res.status(429).json({
         error: { code: 'TOO_MANY_CONNECTIONS', message: 'Too many realtime connections (project/IP/global limit reached)' },

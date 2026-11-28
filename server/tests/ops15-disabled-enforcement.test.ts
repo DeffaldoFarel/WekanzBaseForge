@@ -311,19 +311,17 @@ test('Ops-15 celah 4: disable me-REVOKE semua refresh token yang beredar', async
   assert.ok(r2.status >= 400, 'sesi kedua harus mati');
 });
 
-test('Ops-15 BATAS YANG DIAKUI: access token yang sudah terbit masih valid sampai TTL habis', async () => {
+test('Ops-15: access token yang sudah terbit ditolak seketika setelah disable', async () => {
   await resetAllRateLimits();
   const u = await registerUser('disabled-window@x.com');
 
   await setDisabled(u.id, true);
 
-  // verifyToken sengaja STATELESS (9 pemanggil, hot path) → token 15 menit yang
-  // sudah terbit tidak bisa dibatalkan seketika. Perilaku ini SAMA dengan
-  // Supabase (JWT stateless). Diuji supaya terdokumentasi, bukan tersembunyi;
-  // kalau suatu saat diputuskan harus 401 seketika, test ini yang gagal lebih
-  // dulu dan memaksa keputusan itu eksplisit.
+  // Dulu BATAS YANG DIAKUI (JWT stateless → token lolos sampai TTL habis).
+  // Kini diputuskan eksplisit: route project memakai verifyProjectUserToken
+  // yang memeriksa status akun per request → 401 seketika.
   const me = await http('GET', `/api/p/${projectId}/auth/me`, undefined, u.accessToken);
-  assert.equal(me.status, 200, 'BATAS DIAKUI: access token lama masih lolos sampai expired');
+  assert.equal(me.status, 401, 'access token milik akun disabled harus ditolak seketika');
 
   // Yang penting: user tidak bisa MEMPERPANJANG sesi itu.
   const refresh = await http('POST', `/api/p/${projectId}/auth/refresh`, { refreshToken: u.refreshToken });

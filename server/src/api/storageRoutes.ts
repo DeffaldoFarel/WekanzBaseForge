@@ -18,7 +18,7 @@ import { getRecord } from '../core/records.js';
 import { readFile, storedFilenames, deleteFile, listProjectStorageFiles, cleanOrphanedFiles } from '../core/storage.js';
 import { getStorageQuotaBytes, setStorageQuotaBytes, getStorageUsageBytes, DEFAULT_STORAGE_QUOTA_BYTES } from '../core/storageQuota.js'; // AUD-4-04
 import { RequestContext } from '../core/query/sqlBuilder.js';
-import { verifyToken } from '../auth/jwt.js';
+import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { extractApiKey, resolveApiKey, ApiKeyError } from '../auth/apiKeys.js'; // M26
 import { requireAdmin, validateToken } from '../platform/adminAuth.js';
 import { getThumb, isThumbable } from '../core/thumbs.js';
@@ -81,7 +81,7 @@ export function createStorageRouter(): Router {
           if (validateToken(bearer)) {
             reqCtx = undefined; // admin — bypass
           } else {
-            const result = await verifyToken(bearer, pid);
+            const result = await verifyProjectUserToken(bearer, pid);
             if (!result.valid || !result.payload) {
               const reason = result.reason === 'expired' ? 'Token kedaluwarsa' : 'Invalid token';
               res.status(401).json({ error: { code: 'UNAUTHORIZED', message: reason } });

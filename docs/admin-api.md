@@ -159,8 +159,10 @@ engine `fieldTypes` yang sama dengan collection biasa.
 **Menonaktifkan akun (`/disable`, Ops-15)** bersifat *menegakkan*, bukan sekadar
 menandai: (1) semua refresh token user itu **di-revoke seketika**, (2) login
 password, OAuth, dan penyelesaian MFA menjawab **403 `USER_DISABLED`**,
-(3) refresh ditolak. Access token yang sudah terbit tetap berlaku sampai TTL-nya
-habis (≤ 15 menit) — JWT stateless. `{ "disabled": false }` memulihkan login
+(3) refresh ditolak, (4) access token yang sudah terbit **ikut ditolak (401)**
+di setiap request — status akun diperiksa per request, bukan menunggu TTL —
+dan (5) stream realtime user itu **ditutup**. Menghapus user juga memutus
+stream realtime-nya. `{ "disabled": false }` memulihkan login
 tanpa perlu langkah lain; token lama tidak dihidupkan kembali.
 
 Balasan list: **`{ "items": [...], "page", "perPage", "totalItems", "totalPages" }`**

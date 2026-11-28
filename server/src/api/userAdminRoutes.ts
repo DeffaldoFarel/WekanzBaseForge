@@ -22,6 +22,7 @@ import {
   setAuthUserDisabled,
 } from '../auth/users.js';
 import { initAuthTokensTable, revokeAllUserTokens } from '../auth/tokens.js';
+import { realtimeHub } from '../core/realtime.js';
 import {
   initAuthFieldsTable,
   listAuthFields,
@@ -112,6 +113,8 @@ export function createUserAdminRouter(): Router {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
         return;
       }
+      // Stream realtime user yang dihapus tidak boleh terus menerima event
+      realtimeHub.disconnectUser(req.params.pid, req.params.uid);
       res.json({ success: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Internal error';
@@ -170,12 +173,14 @@ export function createUserAdminRouter(): Router {
       // memblokir login berikutnya. Tabel _auth_tokens dibuat lazily oleh route
       // auth pada login pertama — user yang dibuat admin & belum pernah login
       // belum punya tabel itu, jadi init dulu (idempotent) agar tidak 400
-      // "no such table". Access token yang sudah terbit tetap berlaku sampai
-      // TTL habis (JWT stateless, ≤15 menit) — didokumentasikan di admin-api.md.
+      // "no such table". Access token yang sudah terbit kini ikut ditolak
+      // di setiap request (verifyProjectUserToken memeriksa status akun), dan
+      // stream realtime-nya ditutup di sini.
       let revokedSessions = 0;
       if (disabled) {
         initAuthTokensTable(db);
         revokedSessions = revokeAllUserTokens(db, req.params.uid);
+        realtimeHub.disconnectUser(req.params.pid, req.params.uid);
       }
       res.json({ success: true, disabled, revokedSessions });
     } catch (err) {
