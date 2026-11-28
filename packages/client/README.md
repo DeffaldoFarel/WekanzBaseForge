@@ -1,8 +1,8 @@
 # @wekanz/baseforge
 
-Official lightweight, zero-dependency TypeScript & JavaScript SDK for **WekanzBaseForge** BaaS platform.
+The official lightweight, zero-dependency TypeScript and JavaScript SDK for the **WekanzBaseForge** BaaS platform.
 
-Designed with ergonomics similar to PocketBase, making integration with modern frontend apps (React, Next.js, Vue, Svelte, React Native) effortless.
+Its ergonomics are similar to PocketBase's, which makes it straightforward to integrate with modern frontend apps (React, Next.js, Vue, Svelte, React Native).
 
 ---
 
@@ -19,19 +19,19 @@ npm install @wekanz/baseforge
 ```typescript
 import { BaseForge } from '@wekanz/baseforge';
 
-// 1. Initialize client
+// 1. Initialize the client
 const bf = new BaseForge({
-  baseUrl: 'https://baseforge.example.com', // URL BaseForge server Anda
-  projectId: 'your_project_id'               // ID project target
+  baseUrl: 'https://baseforge.example.com', // your BaseForge server URL
+  projectId: 'your_project_id'               // target project ID
 });
 
-// 2. Authentication (End-User)
+// 2. Authentication (end user)
 await bf.auth.login('user@example.com', 'password123');
 
-console.log('Logged in user:', bf.auth.user);
-console.log('Is logged in:', bf.auth.isValid);
+console.log('Signed-in user:', bf.auth.user);
+console.log('Is signed in:', bf.auth.isValid);
 
-// 3. CRUD Records
+// 3. CRUD on records
 interface Post {
   id: string;
   title: string;
@@ -46,15 +46,15 @@ const posts = await bf.collection<Post>('posts').getList(1, 20, {
 });
 
 const newPost = await bf.collection<Post>('posts').create({
-  title: 'Halo BaseForge',
-  content: 'Membuat backend terasa menyenangkan!',
+  title: 'Hello BaseForge',
+  content: 'Building a backend can be pleasant!',
   tags: ['baas', 'sqlite']
 });
 
 const post = await bf.collection<Post>('posts').getOne(newPost.id);
 
 await bf.collection<Post>('posts').update(post.id, {
-  title: 'Halo BaseForge (Updated)'
+  title: 'Hello BaseForge (Updated)'
 });
 
 await bf.collection('posts').delete(post.id);
@@ -62,60 +62,60 @@ await bf.collection('posts').delete(post.id);
 
 ---
 
-## Custom Document ID (migrasi Appwrite/PocketBase)
+## Custom Document IDs (migrating from Appwrite or PocketBase)
 
-Buat record dengan ID pilihan Anda — misalnya untuk mempertahankan ID yang
-sudah ada dari backend lama, atau ID komposit seperti `userId_theme`:
+Create a record with an ID of your choice, for example to keep the existing IDs from
+a previous backend, or a composite ID such as `userId_theme`:
 
 ```typescript
 const pref = await bf.collection('preferences').createWithId(
   `${userId}_theme`,
   { colorTheme: 'dark' }
 );
-// Alternatif: bf.collection('preferences').create({ id: 'my-id', ... })
-// Duplikat ID → ClientResponseError status 409 (DOCUMENT_ID_TAKEN)
+// Alternative: bf.collection('preferences').create({ id: 'my-id', ... })
+// Duplicate ID → ClientResponseError with status 409 (DOCUMENT_ID_TAKEN)
 ```
 
 ---
 
-## Auth & Session (long-running SPA ready)
+## Auth & Sessions (ready for long-running SPAs)
 
-Access token (15 menit) + refresh token. **401 auto-refresh bekerja
-otomatis** di semua service: request yang kedaluwarsa memicu satu refresh
-(singleton lock — N request bersamaan hanya memicu 1 POST refresh), lalu
-request asli di-retry tanpa campur tangan kode Anda.
+Access tokens (15 minutes) plus refresh tokens. **Automatic refresh on 401 works
+out of the box** in every service: an expired request triggers a single refresh
+(singleton lock, so N concurrent requests cause only 1 refresh POST), then the
+original request is retried without any code on your side.
 
 ```typescript
-await bf.auth.register('user@example.com', 'password123', 'Nama');
+await bf.auth.register('user@example.com', 'password123', 'Name');
 await bf.auth.login('user@example.com', 'password123');
 
-const me = await bf.auth.me();        // validasi/ambil profil aktif
-await bf.auth.refresh();              // refresh manual bila perlu
-await bf.auth.logout();               // cabut sesi di server + clear store
+const me = await bf.auth.me();        // validate / fetch the active profile
+await bf.auth.refresh();              // manual refresh when needed
+await bf.auth.logout();               // revoke the session on the server and clear the store
 ```
 
-AuthStore: `LocalStorageAuthStore` (browser, default) dan
-`MemoryAuthStore` (SSR/Node) — pilih via `new BaseForge({ authStore })`.
+Auth stores: `LocalStorageAuthStore` (browser, default) and
+`MemoryAuthStore` (SSR/Node). Choose one with `new BaseForge({ authStore })`.
 
-### Security: Token Storage (baca sebelum production)
+### Security: token storage (read before going to production)
 
-Di browser, default `LocalStorageAuthStore` **mempersist `refreshToken` ke
-`localStorage`**. Access token berumur pendek (~15 menit), tapi refresh token
-adalah kunci sesi jangka panjang — **XSS apa pun di aplikasi Anda berarti
-pengambilalihan akun** (rotasi refresh sisi server membatasi, bukan
-mencegah: token curian tetap valid sampai rotasi sah berikutnya).
+In the browser, the default `LocalStorageAuthStore` **persists the `refreshToken` to
+`localStorage`**. Access tokens are short-lived (about 15 minutes), but the refresh token
+is the long-lived session key, so **any XSS in your application means account
+takeover** (server-side refresh rotation limits this but does not prevent it: a stolen
+token stays valid until the next legitimate rotation).
 
-Pilihan Anda, sesuai model ancaman:
+Choose according to your threat model:
 
-| Store | Persist? | Cocok untuk |
+| Store | Persisted? | Suitable for |
 |---|---|---|
-| `LocalStorageAuthStore` (default browser) | Ya — login bertahan antar reload | SPA biasa — **pastikan permukaan XSS minim** (framework modern + tanpa `dangerouslySetInnerHTML` pada data user) |
-| `MemoryAuthStore` | Tidak — hilang saat reload | Aplikasi berisiko tinggi / ingin sesi per-tab: user login ulang setelah reload — refresh token tidak pernah menyentuh storage yang bisa dibaca script |
+| `LocalStorageAuthStore` (browser default) | Yes: sign-in survives reloads | Typical SPAs. **Keep the XSS surface minimal** (a modern framework and no `dangerouslySetInnerHTML` on user data). |
+| `MemoryAuthStore` | No: lost on reload | High-risk applications or per-tab sessions. Users sign in again after a reload, and the refresh token never touches storage that scripts can read. |
 
 ```typescript
 import { BaseForge, MemoryAuthStore } from '@wekanz/baseforge';
 
-// Opt-in sesi non-persist (refresh token hanya di memori):
+// Opt in to non-persistent sessions (refresh token kept in memory only):
 const bf = new BaseForge({
   baseUrl: 'https://baseforge.example.com',
   projectId: 'PROJECT_ID',
@@ -123,8 +123,8 @@ const bf = new BaseForge({
 });
 ```
 
-Catatan: `httpOnly` cookie belum didukung server — localStorage/memory adalah
-dua pilihan yang ada hari ini.
+Note: the server does not support `httpOnly` cookies yet; localStorage and memory
+are the two options available today.
 
 ---
 
@@ -132,54 +132,54 @@ dua pilihan yang ada hari ini.
 
 ```typescript
 const formData = new FormData();
-formData.append('title', 'Foto Liburan');
+formData.append('title', 'Holiday Photo');
 formData.append('image', fileInput.files[0]);
 
 const record = await bf.collection('photos').create(formData);
 
-// URL file + thumbnail
+// File URL + thumbnail
 const rawUrl = bf.files.getUrl('photos', record.id, record.image);
 const thumbUrl = bf.files.getUrl('photos', record.id, record.image, {
   thumb: '100x100' // '100x100', '300x0', '0x200', '200x200f'
 });
 ```
 
-### Bucket Storage (file decoupled dari record)
+### Bucket storage (files decoupled from records)
 
-Upload file tanpa record. Hasilnya berupa `fileId` yang dapat disematkan di mana saja
-(rich text editor, lampiran). Dengan `fileId` yang ditentukan sendiri, upload ulang
-menimpa file yang sama (berguna saat migrasi dari Appwrite atau Firebase).
+Upload a file without a record. The result is a `fileId` you can embed anywhere
+(rich text editors, attachments). With a `fileId` of your own choosing, uploading again
+overwrites the same file (useful when migrating from Appwrite or Firebase).
 
 ```typescript
-const file = await bf.files.uploadToBucket(blob, 'catatan.pdf'); // { fileId, url, ... }
-const url = bf.files.getBucketUrl(file.fileId);   // URL publik untuk disematkan
-const files = await bf.files.listBucketFiles();     // file milik pengguna aktif
-await bf.files.deleteBucketFile(file.fileId);      // hanya pemilik file
+const file = await bf.files.uploadToBucket(blob, 'notes.pdf'); // { fileId, url, ... }
+const url = bf.files.getBucketUrl(file.fileId);   // public URL for embedding
+const files = await bf.files.listBucketFiles();     // files owned by the active user
+await bf.files.deleteBucketFile(file.fileId);      // file owner only
 
-// fileId deterministik (mis. saat migrasi): upload ulang dengan ID yang sama menimpa file
-await bf.files.uploadToBucket(blob, 'catatan.pdf', { fileId: 'legacy-123' });
+// Deterministic fileId (for example during a migration): uploading again with the same ID overwrites the file
+await bf.files.uploadToBucket(blob, 'notes.pdf', { fileId: 'legacy-123' });
 ```
 
 ---
 
 ## Realtime Subscriptions (SSE, auto-reconnect)
 
-Koneksi SSE yang putus (network glitch, proxy timeout, server restart)
-**otomatis reconnect** dengan exponential backoff (1s → 30s cap), me-re-sync
-semua subscription aktif ke clientId baru, dan memicu hook `onReconnect`
-agar Anda bisa re-fetch data awal.
+A dropped SSE connection (network glitch, proxy timeout, server restart)
+**reconnects automatically** with exponential backoff (1s up to a 30s cap), re-syncs
+every active subscription to the new clientId, and fires the `onReconnect` hook
+so you can re-fetch your initial data.
 
 ```typescript
 bf.realtime.onReconnect(() => {
-  console.log('Reconnected — saatnya re-fetch initial data');
+  console.log('Reconnected: time to re-fetch the initial data');
 });
 
 const unsubscribe = await bf.realtime.subscribe('messages/*', (event) => {
   console.log('Action:', event.action); // 'create' | 'update' | 'delete'
-  console.log('Record:', event.record); // delete: full payload snapshot
+  console.log('Record:', event.record); // delete: full snapshot
 });
 
-await unsubscribe(); // guard: unsubscribe ≠ koneksi putus
+await unsubscribe(); // unsubscribing is not the same as a dropped connection
 ```
 
 ---
@@ -188,7 +188,7 @@ await unsubscribe(); // guard: unsubscribe ≠ koneksi putus
 
 ```typescript
 const response = await bf.functions.execute('calculateDiscount', {
-  code: 'PROMO10',
+  code: 'SAVE10',
   total: 50000
 });
 

@@ -1,32 +1,32 @@
 # WekanzBaseForge Documentation
 
-**WekanzBaseForge** adalah backend platform (BaaS) *self-hosted* multi-project. Satu instalasi menyediakan database SQL relasional, autentikasi end-user, file storage, realtime subscriptions, webhooks, dan serverless functions — semuanya berjalan dalam satu proses Node.js.
+**WekanzBaseForge** is a self-hosted, multi-project backend platform (BaaS). A single installation provides a relational SQL database, end-user authentication, file storage, realtime subscriptions, webhooks and serverless functions, all running in one Node.js process.
 
 ---
 
-## Daftar Panduan
+## Guides
 
-| Panduan | Isi |
+| Guide | Contents |
 |---|---|
-| [Getting Started](./getting-started.md) | Prasyarat, instalasi, membuat akun admin pertama, konfigurasi environment, dan struktur folder. |
-| [REST API Reference](./api-reference.md) | Endpoint untuk aplikasi klien: auth (password, OAuth2, MFA/TOTP, verifikasi email, reset password), records, filter, agregasi, vector search, file, webhooks, API keys, dan format error. |
-| [Client SDK (TypeScript)](../packages/client/README.md) | SDK resmi `@wekanz/baseforge` untuk browser, React Native, dan Node.js. |
-| [API Rules & Security](./api-rules.md) | Aturan akses per collection (`listRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`) berbasis ekspresi `@request.auth`. |
-| [Realtime (SSE)](./realtime.md) | Berlangganan perubahan data secara live melalui Server-Sent Events. |
-| [Serverless Functions](./functions.md) | Function di sandbox V8 (`isolated-vm`): callable, database trigger, dan jadwal cron; `$http`, `$db`, `$env`, dan `$lib`. |
-| [Storage & Files](./storage.md) | File yang terikat ke record dan bucket file yang berdiri sendiri. |
-| [Admin API](./admin-api.md) | Bentuk body endpoint admin untuk provisioning lewat script. |
-| [Backup & Restore](./backup-restore.md) | Backup `VACUUM INTO`, jadwal otomatis, dan prosedur restore. |
-| [Production Deployment](./deployment.md) | Deploy ke VPS Linux dengan systemd, Caddy (HTTPS otomatis), dan Redis opsional. |
-| [Comparison](../COMPARISON.md) | Perbandingan fitur dengan PocketBase, Supabase, dan Appwrite. |
+| [Getting Started](./getting-started.md) | Prerequisites, installation, creating the first admin account, environment configuration and folder layout. |
+| [REST API Reference](./api-reference.md) | Endpoints for client applications: auth (password, OAuth2, MFA/TOTP, email verification, password reset), records, filters, aggregates, vector search, files, webhooks, API keys and error format. |
+| [Client SDK (TypeScript)](../packages/client/README.md) | The official `@wekanz/baseforge` SDK for browsers, React Native and Node.js. |
+| [API Rules & Security](./api-rules.md) | Per-collection access rules (`listRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule`) based on `@request.auth` expressions. |
+| [Realtime (SSE)](./realtime.md) | Subscribing to live data changes over Server-Sent Events. |
+| [Serverless Functions](./functions.md) | Functions in a V8 sandbox (`isolated-vm`): callable, database triggers and cron schedules; `$http`, `$db`, `$env` and `$lib`. |
+| [Storage & Files](./storage.md) | Files attached to records and standalone bucket files. |
+| [Admin API](./admin-api.md) | Request body shapes for admin endpoints, for provisioning from scripts. |
+| [Backup & Restore](./backup-restore.md) | `VACUUM INTO` backups, automatic schedules and the restore procedure. |
+| [Production Deployment](./deployment.md) | Deploying to a Linux VPS with systemd, Caddy (automatic HTTPS) and optional Redis. |
+| [Comparison](../COMPARISON.md) | Feature comparison with PocketBase, Supabase and Appwrite. |
 
 ---
 
-## Konsep Inti
+## Core Concepts
 
-1. **Multi-project dalam satu instalasi.** Setiap project memiliki database SQLite sendiri (`<DATA_DIR>/projects/<projectId>/data.db`), sehingga data antar-aplikasi terisolasi penuh.
-2. **Dua jenis pengguna.**
-   * **Admin** — pengelola platform yang masuk ke Dashboard (port `7701`) untuk mengelola project, skema, rules, dan functions. Akun admin pertama dibuat lewat halaman setup `/signup`.
-   * **End-user** — pengguna aplikasi Anda, yang mendaftar dan login melalui endpoint auth per project (`/api/p/:pid/auth/*`).
-3. **Rules ditegakkan di server.** Setiap request end-user dievaluasi terhadap API Rules collection. Untuk list, rule digabungkan ke query SQL sehingga baris yang tidak diizinkan tidak pernah terbaca; untuk view, update, dan delete, rule dievaluasi terhadap record yang dituju. Klien tidak dapat melewati aturan ini.
-4. **Admin dan API key melewati rules.** Token admin dan API key project adalah akses tingkat layanan (setara `service_role`). Jangan pernah menyematkannya di aplikasi klien.
+1. **Multiple projects in one installation.** Each project has its own SQLite database (`<DATA_DIR>/projects/<projectId>/data.db`), so data from different applications is fully isolated.
+2. **Two kinds of users.**
+   * **Admins** manage the platform through the Dashboard (port `7701`): projects, schemas, rules and functions. The first admin account is created on the `/signup` setup page.
+   * **End users** are the users of your application. They register and sign in through each project's auth endpoints (`/api/p/:pid/auth/*`).
+3. **Rules are enforced on the server.** Every end-user request is checked against the collection's API Rules. For lists, the rule is merged into the SQL query so disallowed rows are never read; for view, update and delete, the rule is evaluated against the target record. Clients cannot bypass these rules.
+4. **Admins and API keys bypass rules.** Admin tokens and project API keys are service-level access (equivalent to `service_role`). Never embed them in a client application.

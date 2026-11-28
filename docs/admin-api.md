@@ -1,12 +1,12 @@
 # Admin API
 
-Referensi bentuk body endpoint admin, untuk provisioning project lewat script.
-Semua endpoint di bawah membutuhkan header `Authorization: Bearer <adminToken>`.
+Reference for admin endpoint request bodies, for provisioning projects from scripts.
+Every endpoint below requires the `Authorization: Bearer <adminToken>` header.
 
-Token admin diperoleh dari `POST /api/admin/auth/login` dengan body
-`{ "email": "...", "password": "..." }`. Token berlaku 24 jam dan disimpan di
-memori server, sehingga restart server mengharuskan login ulang. Token admin
-**melewati API Rules** — jangan pernah menyematkannya di aplikasi klien.
+Get an admin token from `POST /api/admin/auth/login` with the body
+`{ "email": "...", "password": "..." }`. Tokens last 24 hours and are kept in
+server memory, so restarting the server requires signing in again. Admin tokens
+**bypass API Rules**; never embed them in a client application.
 
 ---
 
@@ -14,7 +14,7 @@ memori server, sehingga restart server mengharuskan login ulang. Token admin
 
 ### `POST /api/admin/projects/:pid/collections`
 
-Membuat collection baru.
+Creates a collection.
 
 ```json
 {
@@ -37,77 +37,77 @@ Membuat collection baru.
 }
 ```
 
-Kunci tingkat teratas yang diizinkan: **`name`, `type`, `fields`, `indexes`,
-`rules`, `viewQuery`** — apa pun selain itu dibalas `400 BAD_REQUEST`.
+Allowed top-level keys: **`name`, `type`, `fields`, `indexes`, `rules`,
+`viewQuery`**. Anything else returns `400 BAD_REQUEST`.
 
-> **`rules` WAJIB bersarang.** Mengirim rule di tingkat teratas
-> (`{ "name": ..., "listRule": ... }`) dibalas **400** dengan pesan
+> **`rules` must be nested.** Sending a rule at the top level
+> (`{ "name": ..., "listRule": ... }`) returns **400** with the message
 > `unknown field 'listRule' at top level — did you mean rules.listRule?`
 
-**Makna nilai rule** (detail di [API Rules](./api-rules.md)):
+**Rule values** (details in [API Rules](./api-rules.md)):
 
-| Nilai | Arti |
+| Value | Meaning |
 |---|---|
-| `null` (atau tidak dikirim) | hanya admin — dunia luar tidak bisa |
-| `""` | publik, termasuk anonymous |
-| `"ekspresi"` | dievaluasi sebagai filter, mendukung `@request.*` |
+| `null` (or omitted) | admin only; no outside access |
+| `""` | public, including anonymous callers |
+| `"expression"` | evaluated as a filter, supports `@request.auth.*` |
 
-**Index otomatis:** kolom yang direferensikan sebuah rule mendapat index
-`idx_<collection>_<field>_rule` secara otomatis, karena rule pemilik menjadi
-`WHERE <field> = ?` pada setiap pembacaan. Kolom yang sudah punya index buatan
-pengguna atau `unique` dilewati.
+**Automatic indexes:** columns referenced by a rule automatically get an
+`idx_<collection>_<field>_rule` index, because an ownership rule becomes
+`WHERE <field> = ?` on every read. Columns that already have a user-defined or
+`unique` index are skipped.
 
-Balasan: `201` + `{ "collection": { ... } }`.
+Response: `201` with `{ "collection": { ... } }`.
 
 ### `PUT /api/admin/projects/:pid/collections/:name`
 
-Suntingan skema penuh — **melakukan rebuild tabel** (ubah tipe, hapus kolom,
-ganti index).
+Full schema edit that **rebuilds the table** (change types, drop columns,
+replace indexes).
 
 ```json
 {
-  "fields":  [ /* WAJIB — daftar LENGKAP field yang diinginkan */ ],
-  "indexes": [ /* opsional */ ],
-  "rules":   { /* opsional, di-merge dengan yang sudah ada */ }
+  "fields":  [ /* REQUIRED: the COMPLETE list of desired fields */ ],
+  "indexes": [ /* optional */ ],
+  "rules":   { /* optional, merged with the existing rules */ }
 }
 ```
 
-- `fields` **wajib** (`400` bila bukan array). Rebuild menyalin data hanya
-  untuk kolom yang masih ada di daftar baru, jadi kirim daftar lengkap.
-- `indexes` dihilangkan → index yang sudah ada **dipertahankan**.
-- `rules` dihilangkan → rules yang sudah ada dipertahankan.
-- Validasi kunci tingkat teratas sama dengan `POST`.
+- `fields` is **required** (`400` if it is not an array). The rebuild only copies
+  data for columns that are still in the new list, so send the complete list.
+- `indexes` omitted: existing indexes are **kept**.
+- `rules` omitted: existing rules are kept.
+- Top-level keys are validated the same way as in `POST`.
 
 ### `PATCH /api/admin/projects/:pid/collections/:name`
 
-Penambahan field saja (`ALTER TABLE ADD COLUMN`).
+Adds fields only (`ALTER TABLE ADD COLUMN`).
 
 ```json
-{ "fields": [ /* daftar LENGKAP: yang sudah ada + yang baru */ ] }
+{ "fields": [ /* COMPLETE list: existing fields + new ones */ ] }
 ```
 
-- `fields` harus memuat **semua** field yang ada; field yang hilang dianggap
-  dihapus, dan penghapusan ditolak (pakai `PUT` untuk itu).
-- **`rules` TIDAK diterima di sini** → `400` dengan pesan yang menunjuk
-  `PATCH /collections/:name/rules` atau `PUT /collections/:name`.
+- `fields` must include **every** existing field; a missing field counts as
+  deleted, and deletions are rejected (use `PUT` for that).
+- **`rules` are NOT accepted here**: the response is `400` with a message pointing to
+  `PATCH /collections/:name/rules` or `PUT /collections/:name`.
 
 ### `PATCH /api/admin/projects/:pid/collections/:name/rules`
 
-Tempat yang benar untuk mengubah rules saja. Field rule yang tidak
-dikirim dipertahankan.
+The right place to change only the rules. Rule fields that are not sent keep
+their current values.
 
 ```json
 { "listRule": "userId = @request.auth.id", "createRule": "@request.auth.id != \"\"" }
 ```
 
-Balasan memuat `rules`, `previousSchemaVersion`, dan `schemaVersion` dari penyimpanan yang sama.
+The response includes `rules`, `previousSchemaVersion` and `schemaVersion` from the same write.
 
 ### `GET /api/admin/projects/:pid/collections`
 
-Balasan `{ "collections": [ { name, type, viewQuery, fields, indexes, rules, recordCount, created } ] }`.
+Response: `{ "collections": [ { name, type, viewQuery, fields, indexes, rules, recordCount, created } ] }`.
 
-> Verifikasi provisioning dari sini, jangan dari status `201`. Periksa
-> `rules.listRule` benar-benar non-null.
+> Verify provisioning from this response, not from the `201` status. Check
+> that `rules.listRule` really is non-null.
 
 ### `DELETE /api/admin/projects/:pid/collections/:name`
 
@@ -118,53 +118,53 @@ Balasan `{ "collections": [ { name, type, viewQuery, fields, indexes, rules, rec
 | Method | Path |
 |---|---|
 | `GET` | `/api/admin/projects/:pid/auth-users?page=1&perPage=50` |
-| `POST` | `/api/admin/projects/:pid/auth-users` — body `{ email, password, name? }` |
-| `PATCH` | `/api/admin/projects/:pid/auth-users/:uid` — body `{ password }` (set password baru) |
+| `POST` | `/api/admin/projects/:pid/auth-users` with body `{ email, password, name? }` |
+| `PATCH` | `/api/admin/projects/:pid/auth-users/:uid` with body `{ password }` (sets a new password) |
 | `GET` | `/api/admin/projects/:pid/auth-users/:uid` |
 | `DELETE` | `/api/admin/projects/:pid/auth-users/:uid` |
 | `POST` | `/api/admin/projects/:pid/auth-users/:uid/verify` |
-| `POST` | `/api/admin/projects/:pid/auth-users/:uid/disable` — body `{ "disabled": true \| false }` (default `true`) |
+| `POST` | `/api/admin/projects/:pid/auth-users/:uid/disable` with body `{ "disabled": true \| false }` (default `true`) |
 | `POST` | `/api/admin/projects/:pid/auth-users/:uid/mfa-reset` |
 
-> Perhatikan tanda hubung pada `auth-users`. Bentuk `auth/users` dibalas `404`.
+> Note the hyphen in `auth-users`. The `auth/users` form returns `404`.
 
-### Custom profile field
+### Custom profile fields
 
 | Method | Path |
 |---|---|
 | `GET` | `/api/admin/projects/:pid/auth-fields` |
-| `POST` | `/api/admin/projects/:pid/auth-fields` — body `{ name, type, required?, userEditable?, options? }` |
+| `POST` | `/api/admin/projects/:pid/auth-fields` with body `{ name, type, required?, userEditable?, options? }` |
 | `DELETE` | `/api/admin/projects/:pid/auth-fields/:name` |
 
-Menambahkan field membuat **kolom SQL asli** di `_auth_users` (bukan blob JSON),
-sehingga bisa di-index dan dipakai di API rules. Tipe yang didukung: `text`,
-`number`, `bool`, `email`, `url`, `date`, `select`, `json` — divalidasi oleh
-engine `fieldTypes` yang sama dengan collection biasa.
+Adding a field creates a **real SQL column** in `_auth_users` (not a JSON blob),
+so it can be indexed and used in API rules. Supported types: `text`, `number`,
+`bool`, `email`, `url`, `date`, `select` and `json`, validated by the same
+`fieldTypes` engine as regular collections.
 
-- **`required`** ditegakkan **hanya saat register**, tidak saat `PATCH /auth/me`.
-  Menambahkan field required ke project yang sudah punya user tidak mengunci
-  mereka dari profilnya sendiri (nilai lama `NULL`).
-- **`userEditable: false`** = padanan `app_metadata` Supabase: user mendapat
-  **403 `FIELD_NOT_EDITABLE`** bila mencoba mengubahnya lewat `PATCH /auth/me`;
-  hanya Admin API yang boleh. Pakai untuk `role`, `tier`, `quota`.
-- Nama yang bentrok dengan kolom sistem (`id`, `email`, `password_hash`, `name`,
-  `avatar_url`, `verified`, `disabled`, `created`, `updated`) ditolak
-  **case-insensitive** — SQLite menganggap `Email` dan `email` kolom yang sama.
-- `DELETE` menghapus definisi **dan** kolom fisiknya, sehingga nilai lama tidak
-  tertinggal di disk tanpa bisa dijangkau API.
+- **`required`** is enforced **only at registration**, not on `PATCH /auth/me`.
+  Adding a required field to a project that already has users does not lock
+  them out of their own profile (their existing value is `NULL`).
+- **`userEditable: false`** is the equivalent of Supabase's `app_metadata`: users get
+  **403 `FIELD_NOT_EDITABLE`** if they try to change it through `PATCH /auth/me`;
+  only the Admin API can. Use it for `role`, `tier` or `quota`.
+- Names that clash with system columns (`id`, `email`, `password_hash`, `name`,
+  `avatar_url`, `verified`, `disabled`, `created`, `updated`) are rejected
+  **case-insensitively**, because SQLite treats `Email` and `email` as the same column.
+- `DELETE` removes the definition **and** the physical column, so old values do
+  not linger on disk out of reach of the API.
 
-**Menonaktifkan akun (`/disable`)** bersifat *menegakkan*, bukan sekadar
-menandai: (1) semua refresh token user itu **di-revoke seketika**, (2) login
-password, OAuth, dan penyelesaian MFA menjawab **403 `USER_DISABLED`**,
-(3) refresh ditolak, (4) access token yang sudah terbit **ikut ditolak (401)**
-di setiap request — status akun diperiksa per request, bukan menunggu TTL —
-dan (5) stream realtime user itu **ditutup**. Menghapus user juga memutus
-stream realtime-nya. `{ "disabled": false }` memulihkan login
-tanpa perlu langkah lain; token lama tidak dihidupkan kembali.
+**Disabling an account (`/disable`)** is *enforced*, not just a flag:
+(1) all of the user's refresh tokens are **revoked immediately**, (2) password
+sign-in, OAuth and MFA completion respond with **403 `USER_DISABLED`**,
+(3) refresh is rejected, (4) access tokens already issued are **also rejected (401)**
+on every request, because account status is checked per request instead of waiting
+for the TTL, and (5) the user's realtime streams are **closed**. Deleting a user also
+closes their realtime streams. `{ "disabled": false }` restores sign-in with no
+further steps; old tokens are not revived.
 
-Balasan list: **`{ "items": [...], "page", "perPage", "totalItems", "totalPages" }`**
-— kuncinya **`items`**, bukan `users`. Membaca kunci yang salah membuat skrip
-mengira tidak ada akun padahal `totalItems > 0`.
+List response: **`{ "items": [...], "page", "perPage", "totalItems", "totalPages" }`**.
+The key is **`items`**, not `users`. Reading the wrong key makes a script believe
+there are no accounts even though `totalItems > 0`.
 
 ---
 
@@ -178,23 +178,21 @@ mengira tidak ada akun padahal `totalItems > 0`.
 | `PATCH` | `/api/admin/projects/:pid` | `{ "name"?, "services"?: { database, auth, storage, functions } }` |
 | `DELETE` | `/api/admin/projects/:pid` | — |
 
-Semua layanan (database, auth, storage, functions) aktif secara default; tidak
-ada langkah aktivasi.
+All services (database, auth, storage, functions) are enabled by default; there
+is no activation step.
 
-**Storage** tidak membutuhkan langkah pembuatan bucket: setiap project memiliki
-satu bucket, dan folder `<STORAGE_DIR>/<pid>/` dibuat otomatis saat upload
-pertama.
+**Storage** needs no bucket-creation step: every project has one bucket, and the
+`<STORAGE_DIR>/<pid>/` folder is created automatically on the first upload.
 
 ---
 
-## Pola yang disarankan untuk script provisioning
+## Recommended pattern for provisioning scripts
 
-1. Login admin → simpan token.
-2. `POST /projects` → simpan `project.id`.
-3. Untuk setiap collection: `POST /collections` dengan `fields`, `indexes`,
-   dan `rules` bersarang.
-4. **Baca ulang** `GET /collections` dan verifikasi: jumlah collection, jumlah
-   field, dan `rules.listRule` non-null.
-5. Untuk memperbaiki rules pada collection yang sudah ada: `PUT` dengan
-   `fields` yang sama persis + `rules`, lalu verifikasi jumlah field tidak
-   berubah.
+1. Sign in as admin and keep the token.
+2. `POST /projects` and keep `project.id`.
+3. For each collection: `POST /collections` with `fields`, `indexes` and
+   nested `rules`.
+4. **Read back** `GET /collections` and verify the number of collections, the number
+   of fields and that `rules.listRule` is non-null.
+5. To fix the rules of an existing collection: `PUT` with exactly the same
+   `fields` plus `rules`, then verify the number of fields did not change.

@@ -1,127 +1,125 @@
 # Storage & Files
 
-BaseForge menyediakan dua cara menyimpan file, dengan tujuan berbeda. Memilih yang tepat
-menghindarkan kebingungan di kemudian hari.
+BaseForge offers two ways to store files, each for a different purpose. Picking the right one up front avoids confusion later.
 
 | | **Record File** | **Bucket File** |
 |---|---|---|
-| Terikat pada | sebuah **record** (field type `file`) | tidak terikat apa pun (**decoupled**) |
-| Dapatkan URL lewat | `getUrl(collection, recordId, filename)` | `getBucketUrl(fileId)` |
-| Khas dipakai untuk | avatar record, lampiran per-baris | lampiran editor/notes, aset aplikasi |
-| Dibuat lewat | upload saat create/update record | `POST /storage/upload` |
+| Attached to | a **record** (field of type `file`) | nothing (**decoupled**) |
+| Get the URL with | `getUrl(collection, recordId, filename)` | `getBucketUrl(fileId)` |
+| Typical use | record avatars, per-row attachments | editor or note attachments, app assets |
+| Created by | uploading on record create/update | `POST /storage/upload` |
 
 ---
 
-## 1. Record File (file ter-attach ke record)
+## 1. Record Files (attached to a record)
 
-Sudah didokumentasikan di
-[REST API Reference — File](api-reference.md#4-file). Ringkasnya:
+Documented in the [REST API Reference: Files](api-reference.md#4-files). In short:
 
 ```bash
-# Upload saat membuat record (multipart)
+# Upload while creating a record (multipart)
 curl -X POST $BASE/api/p/:pid/collections/posts/records \
   -H "Authorization: Bearer $TOKEN" \
-  -F "title=Halo" \
-  -F "cover=@foto.jpg"
+  -F "title=Hello" \
+  -F "cover=@photo.jpg"
 
-# URL view-nya
-GET $BASE/api/files/:pid/posts/:recordId/foto.jpg
+# Its view URL
+GET $BASE/api/files/:pid/posts/:recordId/photo.jpg
 ```
 
-* Field harus bertipe `file`. Opsi field `maxSize` (byte) dan `mimeTypes` membatasi ukuran dan jenis file; batas mutlak server adalah 100 MB per file.
-* Untuk file gambar, tambahkan `?thumb=100x100` untuk thumbnail (lihat [format thumbnail](api-reference.md#thumbnail-gambar-thumbwxh)).
-* Akses URL file mengikuti `viewRule` collection.
-* Saat record dihapus, file-nya ikut dihapus.
+* The field must be of type `file`. The `maxSize` (bytes) and `mimeTypes` field options limit file size and type; the server's hard limit is 100 MB per file.
+* For images, add `?thumb=100x100` to get a thumbnail (see the [thumbnail format](api-reference.md#image-thumbnails-thumbwxh)).
+* Access to the file URL follows the collection's `viewRule`.
+* When a record is deleted, its files are deleted too.
 
 ---
 
-## 2. Bucket File (decoupled storage)
+## 2. Bucket Files (decoupled storage)
 
-> Satu bucket per project, tidak perlu dibuat dulu. File punya `fileId` sendiri
-> dan bisa dipakai di mana saja — inilah yang dipakai dashboard untuk lampiran notes.
+> One bucket per project, with nothing to create first. Each file has its own `fileId`
+> and can be used anywhere; this is what the dashboard uses for note attachments.
 
 ### Upload
 
-`POST /api/p/:pid/storage/upload` — **multipart/form-data**, field `file`
-(opsional field `fileId` untuk ID deterministik, mis. saat migrasi).
+`POST /api/p/:pid/storage/upload` with **multipart/form-data**, field `file`
+(optional `fileId` field for a deterministic ID, for example during a migration).
 
 ```bash
 curl -X POST $BASE/api/p/:pid/storage/upload \
   -H "Authorization: Bearer $TOKEN" \
-  -F "file=@dokumen.pdf" \
-  -F "fileId=opsional-custom-id"
+  -F "file=@document.pdf" \
+  -F "fileId=optional-custom-id"
 ```
 
-Respons (201):
+Response (201):
 
 ```json
 {
   "fileId": "a1b2c3…",
-  "filename": "dokumen.pdf",
+  "filename": "document.pdf",
   "contentType": "application/pdf",
   "size": 152300,
   "url": "https://baseforge.example.com/api/files/:pid/bucket/a1b2c3…"
 }
 ```
 
-### Mengakses file
+### Accessing a file
 
 ```
 GET /api/files/:pid/bucket/:fileId
 ```
 
-URL ini yang disimpan di konten (mis. field `gambar` pada notes) — bukan URL bertoken,
-jadi aman ditulis langsung ke record/HTML.
+This is the URL you store in content (for example an image field in a note). It carries no token,
+so it is safe to write directly into a record or HTML.
 
-### List file milik user yang login
+### Listing the signed-in user's files
 
 ```
 GET /api/p/:pid/storage/bucket
-Authorization: Bearer <token user>
+Authorization: Bearer <user token>
 ```
 
 ```json
 { "files": [ { "fileId": "…", "filename": "…", "contentType": "…", "size": 0, "uploadedAt": "…", "uploadedBy": "uid" } ] }
 ```
 
-### Hapus
+### Delete
 
 ```
 DELETE /api/p/:pid/storage/bucket/:fileId
 ```
 
-End-user hanya dapat menghapus file miliknya sendiri. Admin dapat menghapus file mana pun lewat `DELETE /api/admin/projects/:pid/storage/bucket/:fileId`.
+End users can only delete their own files. Admins can delete any file with `DELETE /api/admin/projects/:pid/storage/bucket/:fileId`.
 
 ---
 
-## Autentikasi dan Batasan
+## Authentication and Limits
 
-- **Upload, list, dan delete** bucket membutuhkan token end-user (Bearer) atau API key. Dengan token end-user, list hanya menampilkan file milik pengguna itu; dengan API key, list menampilkan hingga 100 file terbaru project.
-- Upload ulang dengan `fileId` yang sama menimpa file tersebut, tetapi end-user tidak dapat menimpa file milik pengguna lain (`403`).
-- **File record** (`/api/files/:pid/:collection/...`) mengikuti `viewRule` collection. **File bucket** dapat dibuka siapa pun yang mengetahui URL-nya — perlakukan URL bucket sebagai rahasia ringan, seperti link "siapa pun yang memiliki link".
-- Batas mutlak 100 MB per file. Admin dapat menetapkan kuota storage per project:
-  `GET`/`PUT /api/admin/projects/:pid/storage/quota` dengan body `{ "quotaBytes": 1073741824 }` (`0` = tanpa batas). Upload yang melampaui kuota ditolak.
+- **Upload, list and delete** on the bucket require an end-user token (Bearer) or an API key. With an end-user token, the list only shows that user's files; with an API key, it shows up to the 100 most recent files in the project.
+- Uploading again with the same `fileId` overwrites that file, but an end user cannot overwrite another user's file (`403`).
+- **Record files** (`/api/files/:pid/:collection/...`) follow the collection's `viewRule`. **Bucket files** can be opened by anyone who knows the URL, so treat bucket URLs as lightly secret, like "anyone with the link" sharing.
+- Hard limit of 100 MB per file. Admins can set a per-project storage quota:
+  `GET`/`PUT /api/admin/projects/:pid/storage/quota` with the body `{ "quotaBytes": 1073741824 }` (`0` = unlimited). Uploads that would exceed the quota are rejected.
 
 ## SDK
 
-Kedua operasi tersedia di SDK:
+Both operations are available in the SDKs:
 
 ```ts
 // TypeScript
-const res = await bf.files.uploadToBucket(file, "foto.jpg");
+const res = await bf.files.uploadToBucket(file, "photo.jpg");
 const url = bf.files.getBucketUrl(res.fileId);
 ```
 
 ```kotlin
 // Kotlin (v0.3.0+)
-val res = bf.files.uploadToBucket(bytes, "foto.jpg", "image/jpeg")
-val url = bf.files.getBucketUrl(res.fileId) // serahkan ke Coil/Glide
+val res = bf.files.uploadToBucket(bytes, "photo.jpg", "image/jpeg")
+val url = bf.files.getBucketUrl(res.fileId) // hand it to Coil/Glide
 ```
 
 ---
 
-## Migrasi dari Appwrite / Firebase
+## Migrating from Appwrite / Firebase
 
-Field `fileId` pada upload memungkinkan **ID deterministik**, sehingga URL lama dapat
-dipetakan 1:1 tanpa mengubah konten yang sudah ada: pertahankan `fileId` asal saat
-mengunggah ulang file, lalu ganti hanya bagian host pada URL yang tersimpan.
+The `fileId` field on upload allows **deterministic IDs**, so old URLs can be mapped
+one-to-one without changing existing content: keep the original `fileId` when re-uploading
+each file, then replace only the host part of the stored URLs.

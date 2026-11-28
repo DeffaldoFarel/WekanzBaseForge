@@ -1,62 +1,62 @@
 # API Rules (Row-Level Security)
 
-API Rules adalah kontrol akses per collection. Setiap request dari end-user atau anonim dievaluasi terhadap rule collection di server; aplikasi klien tidak dapat melewatinya. Token admin dan API key project **melewati** rules.
+API Rules are per-collection access controls. Every request from an end user or an anonymous caller is checked against the collection's rules on the server; client applications cannot bypass them. Admin tokens and project API keys **bypass** the rules.
 
 ---
 
-## Lima Rule per Collection
+## Five Rules per Collection
 
-| Rule | Operasi | Dievaluasi terhadap |
+| Rule | Operations | Evaluated against |
 |---|---|---|
-| `listRule` | `GET .../records`, agregasi, vector search, event realtime | Setiap baris; digabungkan ke query SQL sebagai kondisi `WHERE`. |
-| `viewRule` | `GET .../records/:id`, akses file record | Record yang diminta. |
-| `createRule` | `POST .../records` (termasuk batch) | **Data yang dikirim** di body request. |
-| `updateRule` | `PATCH .../records/:id` | Record yang **sudah ada** (sebelum diubah). |
-| `deleteRule` | `DELETE .../records/:id` | Record yang akan dihapus. |
+| `listRule` | `GET .../records`, aggregates, vector search, realtime events | Every row; merged into the SQL query as a `WHERE` condition. |
+| `viewRule` | `GET .../records/:id`, record file access | The requested record. |
+| `createRule` | `POST .../records` (including batch) | The **submitted data** in the request body. |
+| `updateRule` | `PATCH .../records/:id` | The **existing** record (before the change). |
+| `deleteRule` | `DELETE .../records/:id` | The record being deleted. |
 
 ---
 
-## Tiga Bentuk Nilai Rule
+## Three Kinds of Rule Values
 
-### `null` — khusus admin
+### `null`: admin only
 
-Hanya admin dan API key yang dapat mengakses. Ini nilai default saat collection dibuat. Untuk end-user dan anonim:
+Only admins and API keys have access. This is the default when a collection is created. For end users and anonymous callers:
 
-* list mengembalikan daftar kosong;
-* view dibalas `404`;
-* create, update, dan delete dibalas `403 FORBIDDEN`.
+* list returns an empty list;
+* view returns `404`;
+* create, update and delete return `403 FORBIDDEN`.
 
-### `""` (string kosong) — publik
+### `""` (empty string): public
 
-Siapa pun, termasuk pemanggil anonim, diizinkan. Cocok untuk `listRule` dan `viewRule` pada konten publik seperti artikel atau katalog produk.
+Everyone is allowed, including anonymous callers. Suitable for the `listRule` and `viewRule` of public content such as articles or a product catalog.
 
-### Ekspresi — bersyarat
+### Expression: conditional
 
-Operasi diizinkan bila ekspresi bernilai benar. Ekspresi memakai [sintaks filter](./api-reference.md#3-sintaks-filter) yang sama dengan parameter `filter`, ditambah variabel `@request.auth.*`.
+The operation is allowed when the expression evaluates to true. Expressions use the same [filter syntax](./api-reference.md#3-filter-syntax) as the `filter` parameter, plus the `@request.auth.*` variables.
 
 ---
 
-## Variabel Konteks
+## Context Variables
 
-| Variabel | Nilai |
+| Variable | Value |
 |---|---|
-| `@request.auth.id` | ID pengguna yang login (klaim `sub` pada access token). |
-| `@request.auth.email` | Email pengguna yang login. |
+| `@request.auth.id` | ID of the signed-in user (the `sub` claim of the access token). |
+| `@request.auth.email` | Email of the signed-in user. |
 
-Aturan penting:
+Important rules:
 
-* **Pemanggil anonim:** setiap kondisi yang merujuk `@request.auth.*` bernilai **salah**. Karena itu `@request.auth.id != ""` adalah cara yang benar untuk mewajibkan login, dan `status = "published" || user = @request.auth.id` tetap meloloskan record publik bagi anonim.
-* **Nama field tanpa prefiks** merujuk ke record (atau, pada `createRule`, ke data yang dikirim). Tidak ada variabel `@request.data.*`; referensi `@request` lain selain `@request.auth.*` selalu bernilai salah.
+* **Anonymous callers:** every condition that references `@request.auth.*` evaluates to **false**. That is why `@request.auth.id != ""` is the correct way to require sign-in, and why `status = "published" || user = @request.auth.id` still lets anonymous callers see published records.
+* **Unprefixed field names** refer to the record (or, in `createRule`, to the submitted data). There is no `@request.data.*` variable; any `@request` reference other than `@request.auth.*` always evaluates to false.
 
 ---
 
-## Contoh
+## Examples
 
-### Catatan pribadi (hanya pemilik)
+### Private notes (owner only)
 
-Collection `notes` memiliki field `user` yang menyimpan ID pemilik.
+The `notes` collection has a `user` field holding the owner's ID.
 
-| Rule | Ekspresi |
+| Rule | Expression |
 |---|---|
 | `listRule` | `user = @request.auth.id` |
 | `viewRule` | `user = @request.auth.id` |
@@ -64,43 +64,43 @@ Collection `notes` memiliki field `user` yang menyimpan ID pemilik.
 | `updateRule` | `user = @request.auth.id` |
 | `deleteRule` | `user = @request.auth.id` |
 
-`createRule` di atas memastikan pengguna hanya dapat membuat catatan atas namanya sendiri.
+The `createRule` above ensures users can only create notes in their own name.
 
-### Forum atau komentar
+### Forum or comments
 
-| Rule | Ekspresi |
+| Rule | Expression |
 |---|---|
-| `listRule`, `viewRule` | `""` (semua orang dapat membaca) |
-| `createRule` | `@request.auth.id != ""` (wajib login) |
-| `updateRule`, `deleteRule` | `author = @request.auth.id` (hanya penulis) |
+| `listRule`, `viewRule` | `""` (anyone can read) |
+| `createRule` | `@request.auth.id != ""` (sign-in required) |
+| `updateRule`, `deleteRule` | `author = @request.auth.id` (author only) |
 
-### Draft dan published
+### Drafts and published content
 
 ```text
 listRule: status = "published" || author = @request.auth.id
 ```
 
-Pengunjung hanya melihat artikel yang sudah terbit, sedangkan penulis tetap melihat draft miliknya.
+Visitors only see published articles, while authors still see their own drafts.
 
 ---
 
-## Batasan yang Perlu Diketahui
+## Limitations to Be Aware Of
 
-* **`updateRule` memeriksa record lama, bukan nilai baru.** Dengan `updateRule: user = @request.auth.id`, pemilik dapat mengubah field `user` menjadi ID orang lain. Bila field kepemilikan tidak boleh berubah, jangan izinkan update langsung oleh klien untuk field tersebut — misalnya lakukan perubahan lewat function dengan `$db`, atau pisahkan data kepemilikan ke collection lain.
-* **Realtime** memakai `listRule` saat event dipublikasikan, sehingga pelanggan hanya menerima event untuk record yang boleh mereka lihat.
-* **Index otomatis:** kolom yang dirujuk rule mendapat index `idx_<collection>_<field>_rule`, karena rule kepemilikan menjadi `WHERE <field> = ?` pada setiap pembacaan.
+* **`updateRule` checks the existing record, not the new values.** With `updateRule: user = @request.auth.id`, an owner can change the `user` field to someone else's ID. If ownership must not change, do not let clients update that field directly; for example, make the change through a function using `$db`, or keep ownership data in a separate collection.
+* **Realtime** applies `listRule` when an event is published, so subscribers only receive events for records they are allowed to see.
+* **Automatic indexes:** columns referenced by a rule get an `idx_<collection>_<field>_rule` index, because an ownership rule becomes `WHERE <field> = ?` on every read.
 
 ---
 
-## Mengatur Rules
+## Managing Rules
 
-### Dari dashboard
+### From the dashboard
 
-1. Buka project, lalu menu **Database**.
-2. Pilih collection, lalu tab **API Rules**.
-3. Untuk setiap rule, ketik ekspresinya, atau gunakan tombol **Lock (null)** untuk khusus admin dan **Public ("")** untuk publik. Label status menunjukkan mode aktif: *Admin Only*, *Public*, atau *Custom Rule*.
+1. Open the project, then **Database**.
+2. Select the collection, then the **API Rules** tab.
+3. For each rule, type the expression, or use **Lock (null)** for admin only and **Public ("")** for public access. The status label shows the active mode: *Admin Only*, *Public* or *Custom Rule*.
 
-### Dari Admin API
+### From the Admin API
 
 ```bash
 curl -X PATCH "http://localhost:5100/api/admin/projects/:pid/collections/notes/rules" \
@@ -115,4 +115,4 @@ curl -X PATCH "http://localhost:5100/api/admin/projects/:pid/collections/notes/r
   }'
 ```
 
-Rule yang tidak dikirim tetap seperti semula. Lihat [Admin API](./admin-api.md) untuk aturan body saat membuat collection.
+Rules that are not sent keep their current values. See [Admin API](./admin-api.md) for the body rules when creating a collection.

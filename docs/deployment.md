@@ -1,22 +1,22 @@
 # Production Deployment
 
-Panduan deploy BaseForge ke VPS Linux (Ubuntu) dengan **systemd user service**, **Caddy** sebagai reverse proxy dengan HTTPS otomatis, dan **Redis** opsional untuk rate limiter persisten.
+This guide deploys BaseForge to a Linux (Ubuntu) VPS using **systemd user services**, **Caddy** as a reverse proxy with automatic HTTPS, and optional **Redis** for a persistent rate limiter.
 
-Contoh di bawah memakai user `ubuntu`, instalasi di `/home/ubuntu/WekanzBaseForge`, dan domain `baseforge.example.com`. Sesuaikan dengan server Anda.
+The examples use the `ubuntu` user, an installation in `/home/ubuntu/WekanzBaseForge` and the domain `baseforge.example.com`. Adjust them to your server.
 
 ---
 
-## 1. Persiapan Server
+## 1. Prepare the Server
 
-### Node.js 22.5 atau lebih baru
+### Node.js 22.5 or newer
 
 ```bash
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get install -y nodejs
-node -v   # v22.5.0 atau lebih baru
+node -v   # v22.5.0 or newer
 ```
 
-> **Catatan:** `isolated-vm` dapat menampilkan peringatan `EBADENGINE` saat instalasi di Node 22. Peringatan ini aman diabaikan; modul native tetap ter-build dan sandbox function berjalan normal.
+> **Note:** `isolated-vm` may print an `EBADENGINE` warning during installation on Node 22. The warning is safe to ignore; the native module still builds and the function sandbox works normally.
 
 ### Caddy
 
@@ -28,9 +28,9 @@ sudo apt update
 sudo apt install -y caddy
 ```
 
-### Redis (opsional)
+### Redis (optional)
 
-Tanpa Redis, rate limiter memakai memori: tetap berfungsi, tetapi hitungannya hilang saat restart. Pasang Redis bila butuh rate limit yang persisten:
+Without Redis, the rate limiter is kept in memory: it works, but its counters reset on restart. Install Redis if you need persistent rate limits:
 
 ```bash
 sudo apt install -y redis-server
@@ -39,7 +39,7 @@ sudo systemctl enable --now redis-server
 
 ---
 
-## 2. Clone, Install, dan Build
+## 2. Clone, Install and Build
 
 ```bash
 cd /home/ubuntu
@@ -48,9 +48,9 @@ cd WekanzBaseForge
 npm install --workspace=server --workspace=dashboard --no-audit --no-fund
 ```
 
-### Binary `sharp` untuk Linux
+### Linux binary for `sharp`
 
-Bila lockfile dibuat di sistem operasi lain, npm dapat melewatkan binary `sharp` untuk Linux, dan server gagal start dengan pesan `Could not load the "sharp" module using the linux-x64 runtime`. Pasang binary-nya secara eksplisit (tanpa mengubah `package.json`):
+If the lockfile was generated on another operating system, npm may skip the Linux binary for `sharp`, and the server then fails to start with `Could not load the "sharp" module using the linux-x64 runtime`. Install the binary explicitly (without changing `package.json`):
 
 ```bash
 cd server
@@ -59,7 +59,7 @@ node -e "require('sharp'); console.log('sharp OK')"
 cd ..
 ```
 
-Ulangi langkah ini setiap kali setelah instalasi bersih.
+Repeat this step after every clean install.
 
 ### Build
 
@@ -67,36 +67,36 @@ Ulangi langkah ini setiap kali setelah instalasi bersih.
 # API server (TypeScript -> dist/)
 npm run build:server
 
-# Dashboard: URL API publik dibundel ke JavaScript client, jadi set sebelum build
+# Dashboard: the public API URL is bundled into the client JavaScript, so set it before building
 echo "NEXT_PUBLIC_BASEFORGE_API=https://baseforge.example.com" > dashboard/.env.production
 npm run build:dashboard
 ```
 
 ---
 
-## 3. Konfigurasi Environment
+## 3. Environment Configuration
 
-Server **tidak** membaca file `.env` sendiri. Simpan variabel di sebuah file, lalu rujuk dari unit systemd lewat `EnvironmentFile=` (langkah 4).
+The server does **not** read a `.env` file by itself. Put the variables in a file and reference it from the systemd unit with `EnvironmentFile=` (step 4).
 
 ```bash
 mkdir -p /home/ubuntu/baseforge-data
 cat > server/.env <<'EOF'
 PORT=5100
 NODE_ENV=production
-JWT_SECRET=<string acak, minimal 32 karakter>
-OAUTH_SECRET=<string acak lain, minimal 32 karakter>
+JWT_SECRET=<random string, at least 32 characters>
+OAUTH_SECRET=<another random string, at least 32 characters>
 
-# Seluruh state (database, file upload, backup) berada di folder ini.
-# STORAGE_DIR dan BACKUP_DIR default ke <DATA_DIR>/storage dan <DATA_DIR>/backups.
+# All state (databases, uploaded files, backups) lives in this folder.
+# STORAGE_DIR and BACKUP_DIR default to <DATA_DIR>/storage and <DATA_DIR>/backups.
 DATA_DIR=/home/ubuntu/baseforge-data
 
-# Di belakang Caddy: percayai X-Forwarded-For dan pakai origin publik untuk link
+# Behind Caddy: trust X-Forwarded-For and use the public origin for links
 TRUST_PROXY=true
 PUBLIC_BASE_URL=https://baseforge.example.com
 
 REDIS_URL=redis://127.0.0.1:6379
 
-# SMTP (tanpa ini, email masuk Dev Outbox di dashboard)
+# SMTP (without it, emails go to the Dev Outbox in the dashboard)
 # SMTP_HOST=smtp.example.com
 # SMTP_PORT=587
 # SMTP_USER=no-reply@example.com
@@ -107,20 +107,20 @@ EOF
 chmod 600 server/.env
 ```
 
-* Dengan `NODE_ENV=production`, server **menolak start** bila `JWT_SECRET` kosong.
-* Bila aplikasi klien Anda berjalan di domain lain dan memanggil API langsung dari browser, isi `CORS_ALLOWED_ORIGINS` (dipisah koma). Di produksi, tanpa variabel ini server tidak mengirim header CORS sama sekali.
-* Bila `redirect_to` email atau OAuth mengarah ke domain lain, daftarkan di `AUTH_REDIRECT_ORIGINS`.
-* Daftar lengkap variabel ada di [Getting Started](./getting-started.md#4-konfigurasi-environment).
+* With `NODE_ENV=production`, the server **refuses to start** if `JWT_SECRET` is empty.
+* If your client application runs on another domain and calls the API directly from the browser, set `CORS_ALLOWED_ORIGINS` (comma-separated). In production, without this variable the server sends no CORS headers at all.
+* If email or OAuth `redirect_to` targets point to another domain, list them in `AUTH_REDIRECT_ORIGINS`.
+* The complete variable list is in [Getting Started](./getting-started.md#4-environment-configuration).
 
-### Admin pertama
+### First admin
 
-Akun admin tidak dibuat dari environment variable. Setelah deploy:
+The admin account is not created from environment variables. After deploying:
 
-1. Buka `https://baseforge.example.com/signup`.
-2. Isi email dan password admin.
-3. Endpoint setup terkunci permanen setelahnya (`403 SETUP_COMPLETED`).
+1. Open `https://baseforge.example.com/signup`.
+2. Enter the admin email and password.
+3. The setup endpoint is then locked permanently (`403 SETUP_COMPLETED`).
 
-Password disimpan sebagai hash scrypt di `platform.db`. Bila lupa, gunakan `npm run cli -- reset-admin-password --email <email>` dari folder `server/`.
+The password is stored as an scrypt hash in `platform.db`. If you forget it, run `npm run cli -- reset-admin-password --email <email>` from the `server/` folder.
 
 ---
 
@@ -130,7 +130,7 @@ Password disimpan sebagai hash scrypt di `platform.db`. Bila lupa, gunakan `npm 
 mkdir -p ~/.config/systemd/user
 ```
 
-**API server** — `~/.config/systemd/user/baseforge-server.service`
+**API server:** `~/.config/systemd/user/baseforge-server.service`
 
 ```ini
 [Unit]
@@ -149,7 +149,7 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-**Dashboard** — `~/.config/systemd/user/baseforge-dashboard.service`
+**Dashboard:** `~/.config/systemd/user/baseforge-dashboard.service`
 
 ```ini
 [Unit]
@@ -168,17 +168,17 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-**Aktifkan**
+**Enable**
 
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now baseforge-server baseforge-dashboard
-sudo loginctl enable-linger $USER   # service tetap berjalan setelah logout SSH
+sudo loginctl enable-linger $USER   # keep the services running after SSH logout
 
 curl -s http://localhost:5100/api/health
 ```
 
-Perintah sehari-hari:
+Day-to-day commands:
 
 ```bash
 systemctl --user status baseforge-server
@@ -188,11 +188,11 @@ systemctl --user restart baseforge-server
 
 ---
 
-## 5. Caddy: Satu Domain untuk Dashboard dan API
+## 5. Caddy: One Domain for Dashboard and API
 
-Dengan satu domain, request `/api/*` diteruskan ke API server dan sisanya ke dashboard. Pola ini tidak membutuhkan dua record DNS maupun konfigurasi CORS.
+With a single domain, `/api/*` requests go to the API server and everything else goes to the dashboard. This setup needs neither two DNS records nor any CORS configuration.
 
-Arahkan record DNS `A` untuk domain ke IP server, lalu:
+Point the domain's DNS `A` record at the server's IP, then:
 
 ```caddy
 # /etc/caddy/Caddyfile
@@ -211,45 +211,45 @@ baseforge.example.com {
 sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 
-curl -s https://baseforge.example.com/api/health    # JSON dari API server
-curl -sI https://baseforge.example.com/login         # 200 dari dashboard
+curl -s https://baseforge.example.com/api/health    # JSON from the API server
+curl -sI https://baseforge.example.com/login         # 200 from the dashboard
 ```
 
-Caddy menerbitkan sertifikat Let's Encrypt otomatis setelah DNS mengarah ke server. Port `5100` dan `7701` tidak perlu dibuka di firewall; semua trafik publik masuk lewat Caddy di port 443.
+Caddy issues a Let's Encrypt certificate automatically once DNS points at the server. Ports `5100` and `7701` do not need to be open in the firewall; all public traffic enters through Caddy on port 443.
 
 ---
 
-## 6. Backup dan Pindah Server
+## 6. Backups and Server Migration
 
-Dengan konfigurasi di langkah 3, seluruh state berada di satu folder (`/home/ubuntu/baseforge-data`): `platform.db`, database per project, file upload (`storage/`), dan backup terjadwal (`backups/`). Bila Anda men-set `STORAGE_DIR` atau `BACKUP_DIR` ke tempat lain, cadangkan folder itu juga.
+With the configuration from step 3, all state lives in one folder (`/home/ubuntu/baseforge-data`): `platform.db`, the per-project databases, uploaded files (`storage/`) and scheduled backups (`backups/`). If you point `STORAGE_DIR` or `BACKUP_DIR` elsewhere, back those folders up as well.
 
 ```bash
 mkdir -p ~/backups
-systemctl --user stop baseforge-server      # snapshot yang konsisten
+systemctl --user stop baseforge-server      # consistent snapshot
 tar -czf ~/backups/baseforge_$(date +%Y%m%d_%H%M).tar.gz -C /home/ubuntu baseforge-data
 systemctl --user start baseforge-server
 ```
 
-Selain itu, setiap project dapat memakai backup terjadwal bawaan (lihat [Backup & Restore](./backup-restore.md)).
+Each project can also use the built-in scheduled backups (see [Backup & Restore](./backup-restore.md)).
 
-**Pindah server:**
+**Moving to a new server:**
 
-1. Siapkan server baru (langkah 1–2, termasuk binary `sharp`).
-2. Salin dan ekstrak arsip folder data ke path yang sama.
-3. Salin `server/.env`, lalu ulangi langkah 4–5. Semua project, admin, end-user, dan file langsung tersedia.
+1. Prepare the new server (steps 1–2, including the `sharp` binary).
+2. Copy the archive of the data folder and extract it to the same path.
+3. Copy `server/.env`, then repeat steps 4–5. All projects, admins, end users and files are available immediately.
 
 ---
 
-## 7. Pemeriksaan Setelah Deploy
+## 7. Post-Deployment Checks
 
 ```bash
-# Kesehatan server
+# Server health
 curl -s https://baseforge.example.com/api/health
 
-# true pada instalasi baru, false setelah admin dibuat
+# true on a fresh installation, false once an admin exists
 curl -s https://baseforge.example.com/api/admin/setup-state
 
-# Login admin (setelah membuat admin lewat /signup)
+# Admin sign-in (after creating the admin through /signup)
 curl -s -X POST https://baseforge.example.com/api/admin/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"admin@example.com","password":"<password>"}'
@@ -259,13 +259,13 @@ curl -s -X POST https://baseforge.example.com/api/admin/auth/login \
 
 ## Troubleshooting
 
-| Gejala | Penyebab | Solusi |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `Could not load the "sharp" module using the linux-x64 runtime` | Binary `sharp` untuk Linux tidak terpasang. | Jalankan `npm install --no-save @img/sharp-linux-x64` di folder `server/`. |
-| Server berhenti saat start dengan pesan `JWT_SECRET is required` | `NODE_ENV=production` tanpa `JWT_SECRET`. | Isi `JWT_SECRET` di file environment. |
-| Variabel di `server/.env` tidak berpengaruh | Server tidak memuat `.env` sendiri. | Pastikan unit systemd memakai `EnvironmentFile=`, lalu `daemon-reload` dan restart. |
-| `403 SETUP_COMPLETED` saat membuka `/signup` | Admin sudah dibuat. | Normal. Gunakan `/login`. |
-| Caddy gagal menerbitkan sertifikat | Record DNS belum mengarah ke server. | Periksa dengan `dig +short <domain>`, lalu reload Caddy setelah DNS benar (hindari percobaan berulang yang memicu rate limit ACME). |
-| Dashboard terbuka, tetapi semua request API dibalas `401` | Server di-restart; sesi admin disimpan di memori. | Login ulang di dashboard. |
-| Semua pengguna terkena rate limit bersamaan | `TRUST_PROXY` tidak aktif di belakang Caddy, sehingga semua request terlihat dari IP yang sama. | Set `TRUST_PROXY=true`. |
-| `403 Forbidden` saat membuat record lewat API publik | Rule collection baru default-nya khusus admin (`null`). | Atur rule di dashboard (**Database → collection → API Rules**) atau lewat Admin API. |
+| `Could not load the "sharp" module using the linux-x64 runtime` | The Linux binary for `sharp` is not installed. | Run `npm install --no-save @img/sharp-linux-x64` in the `server/` folder. |
+| The server exits on start with `JWT_SECRET is required` | `NODE_ENV=production` without `JWT_SECRET`. | Set `JWT_SECRET` in the environment file. |
+| Variables in `server/.env` have no effect | The server does not load `.env` by itself. | Make sure the systemd unit uses `EnvironmentFile=`, then run `daemon-reload` and restart. |
+| `403 SETUP_COMPLETED` when opening `/signup` | An admin already exists. | Expected. Use `/login`. |
+| Caddy cannot issue a certificate | The DNS record does not point at the server yet. | Check with `dig +short <domain>`, then reload Caddy once DNS is correct (avoid repeated attempts that trigger ACME rate limits). |
+| The dashboard loads, but every API request returns `401` | The server restarted; admin sessions are kept in memory. | Sign in to the dashboard again. |
+| All users hit the rate limit at the same time | `TRUST_PROXY` is off behind Caddy, so every request appears to come from the same IP. | Set `TRUST_PROXY=true`. |
+| `403 Forbidden` when creating a record through the public API | New collections default to admin-only rules (`null`). | Set the rules in the dashboard (**Database → collection → API Rules**) or through the Admin API. |

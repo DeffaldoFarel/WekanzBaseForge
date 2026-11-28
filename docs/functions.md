@@ -1,120 +1,122 @@
 # Serverless Functions & Triggers
 
-Function BaseForge berjalan di sandbox **V8 isolate (`isolated-vm`)**. Berbeda dengan `node:vm` yang berbagi heap dengan host, `isolated-vm` mengisolasi memori sepenuhnya: kode function tidak memiliki akses ke sistem operasi, filesystem, `process`, atau `require`, dan dibatasi kuota memori serta batas waktu eksekusi (lihat [Batas Eksekusi](#batas-eksekusi-timeoutms-dan-memorymb)).
+BaseForge functions run in a **V8 isolate (`isolated-vm`)** sandbox. Unlike `node:vm`, which shares its heap with the host, `isolated-vm` fully isolates memory: function code has no access to the operating system, the filesystem, `process` or `require`, and is bounded by a memory quota and an execution time limit (see [Execution Limits](#execution-limits-timeoutms-and-memorymb)).
 
 ---
 
-## Tiga Cara Menjalankan Function
+## Three Ways to Run a Function
 
-### 1. Callable (lewat HTTP)
+### 1. Callable (over HTTP)
 
 `POST /api/p/:pid/functions/:name/execute`
 
 ```json
 {
-  "body": { "nilaiA": 10, "nilaiB": 25 },
+  "body": { "valueA": 10, "valueB": 25 },
   "query": { "mode": "preview" }
 }
 ```
 
-Di dalam function, nilai ini tersedia sebagai `req.body` dan `req.query`; `req.auth` berisi pengguna yang login (atau `null` untuk anonim).
+Inside the function, these values are available as `req.body` and `req.query`; `req.auth` holds the signed-in user (or `null` for anonymous callers).
 
-Respons `200 OK`:
+`200 OK` response:
 
 ```json
 {
   "result": { "total": 35 },
-  "logs": ["[log] [\"menghitung:\", 10, 25]"]
+  "logs": ["[log] [\"computing:\", 10, 25]"]
 }
 ```
 
-* Function yang melempar error dibalas `400 FUNCTION_ERROR` beserta `logs`.
-* Function nonaktif dibalas `403`.
-* Rate limit: 30 pemanggilan per menit per IP per project.
-* Function dengan akses database (`dbAccess: true`) **tidak dapat** dipanggil end-user kecuali ditandai `callable: true` secara eksplisit, karena `$db` berjalan tanpa API Rules.
-* `logs` dikembalikan ke pemanggil. Jangan mencetak data sensitif dengan `console.log`.
+* A function that throws returns `400 FUNCTION_ERROR` together with its `logs`.
+* A disabled function returns `403`.
+* Rate limit: 30 calls per minute per IP per project.
+* A function with database access (`dbAccess: true`) **cannot** be called by end users unless it is explicitly marked `callable: true`, because `$db` runs without API Rules.
+* `logs` are returned to the caller. Do not print sensitive data with `console.log`.
 
-Admin dapat menjalankan function lewat `POST /api/admin/projects/:pid/functions/:name/execute`; respons admin juga memuat `durationMs` dan `memoryMb`.
+Admins can run a function with `POST /api/admin/projects/:pid/functions/:name/execute`; the admin response also includes `durationMs` and `memoryMb`.
 
 ---
 
 ### 2. Database trigger
 
-Function dijalankan otomatis setelah create, update, atau delete pada collection tertentu. Konteks di dalam function:
+The function runs automatically after a create, update or delete on a given collection. Context inside the function:
 
-| Properti | Isi |
+| Property | Contents |
 |---|---|
-| `req.action` | `"create"`, `"update"`, atau `"delete"`. |
-| `req.collection` | Nama collection. |
-| `req.record` | Record setelah operasi. Untuk delete: snapshot lengkap sebelum dihapus. |
-| `req.previous` | Record sebelum update; `null` untuk create dan delete. |
+| `req.action` | `"create"`, `"update"` or `"delete"`. |
+| `req.collection` | Collection name. |
+| `req.record` | The record after the operation. For delete: the full snapshot before deletion. |
+| `req.previous` | The record before an update; `null` for create and delete. |
 
-Trigger bersifat *fire-and-forget*: bila trigger gagal atau timeout, operasi database tetap tersimpan dan server tidak terganggu. Error dicatat di riwayat eksekusi.
+Triggers are *fire-and-forget*: if a trigger fails or times out, the database operation is still saved and the server is unaffected. Errors are recorded in the execution history.
 
 ---
 
-### 3. Terjadwal (cron)
+### 3. Scheduled (cron)
 
-Function dijalankan berkala dengan sintaks cron 5 field:
+The function runs periodically using 5-field cron syntax:
 
 ```text
-┌───────────── menit (0 - 59)
-│ ┌───────────── jam (0 - 23)
-│ │ ┌───────────── hari dalam bulan (1 - 31)
-│ │ │ ┌───────────── bulan (1 - 12)
-│ │ │ │ ┌───────────── hari dalam minggu (0 - 6, 0 = Minggu)
+┌───────────── minute (0 - 59)
+│ ┌───────────── hour (0 - 23)
+│ │ ┌───────────── day of month (1 - 31)
+│ │ │ ┌───────────── month (1 - 12)
+│ │ │ │ ┌───────────── day of week (0 - 6, 0 = Sunday)
 │ │ │ │ │
 * * * * *
 ```
 
-| Jadwal | Arti |
+| Schedule | Meaning |
 |---|---|
-| `*/15 * * * *` | Setiap 15 menit. |
-| `0 0 * * *` | Setiap tengah malam. |
-| `0 9 * * 1-5` | Pukul 09:00 setiap hari kerja (Senin–Jumat). |
+| `*/15 * * * *` | Every 15 minutes. |
+| `0 0 * * *` | Every day at midnight. |
+| `0 9 * * 1-5` | 09:00 every weekday (Monday–Friday). |
 
-* **Zona waktu:** jadwal dievaluasi dalam zona waktu IANA milik function (field `timezone`, mis. `Asia/Jakarta`). Default-nya `UTC`.
-* **Hari:** bila field hari-dalam-bulan **dan** hari-dalam-minggu sama-sama dibatasi, function berjalan bila **salah satunya** cocok (perilaku cron standar). Contoh: `0 0 1 * 1` berjalan setiap tanggal 1 dan setiap Senin.
-* **Tanpa eksekusi ganda:** scheduler mencatat menit terakhir function dijalankan, sehingga function tidak berjalan dua kali dalam menit yang sama.
-* Di dalam function, `req` berisi `{ scheduled: true, time: "<ISO timestamp>" }`.
+* **Time zone:** the schedule is evaluated in the function's IANA time zone (the `timezone` field, for example `Asia/Jakarta`). The default is `UTC`.
+* **Days:** when both day-of-month **and** day-of-week are restricted, the function runs when **either** matches (standard cron behavior). For example, `0 0 1 * 1` runs on the 1st of every month and on every Monday.
+* **No double runs:** the scheduler records the last minute each function ran, so a function never runs twice in the same minute.
+* Inside the function, `req` is `{ scheduled: true, time: "<ISO timestamp>" }`.
 
 ---
 
-## Menulis Kode Fungsi
+## Writing Function Code
 
-Kode fungsi ditulis dalam sintaks JavaScript murni. Fungsi memiliki akses ke variabel global `req` dan dapat mengembalikan nilai apapun yang dapat di-serialize ke JSON:
+Function code is plain JavaScript. It has access to the global `req` variable and can return any JSON-serializable value.
 
-### Contoh 1: Fungsi Validasi Diskon (Callable)
+### Example 1: Discount validation (callable)
+
 ```javascript
-const kode = req.body.kode;
-const totalBelanja = req.body.total;
+const code = req.body.code;
+const cartTotal = req.body.total;
 
-if (kode === "PROMOHEMAT" && totalBelanja >= 100000) {
-  const diskon = totalBelanja * 0.1;
-  console.log("Diskon diterapkan:", diskon);
+if (code === "SAVE10" && cartTotal >= 100000) {
+  const discount = cartTotal * 0.1;
+  console.log("Discount applied:", discount);
   return {
-    sukses: true,
-    potongan: diskon,
-    totalAkhir: totalBelanja - diskon
+    success: true,
+    discount,
+    finalTotal: cartTotal - discount
   };
 }
 
 return {
-  sukses: false,
-  potongan: 0,
-  totalAkhir: totalBelanja
+  success: false,
+  discount: 0,
+  finalTotal: cartTotal
 };
 ```
 
-### Contoh 2: Notifikasi Pesanan Baru (Database Trigger)
-Fungsi dipasang sebagai trigger pada koleksi `orders` untuk aksi `create`:
+### Example 2: New order notification (database trigger)
+
+The function is attached as a trigger on the `orders` collection for the `create` action:
 
 ```javascript
-console.log("Pesanan baru masuk dengan ID:", req.record.id);
-console.log("Pembeli:", req.record.customer_name);
+console.log("New order received with ID:", req.record.id);
+console.log("Customer:", req.record.customer_name);
 console.log("Total:", req.record.grand_total);
 
-// Lakukan kalkulasi atau formatting data
+// Compute or format data here
 return {
   status: "notified",
   orderId: req.record.id
@@ -123,64 +125,63 @@ return {
 
 ---
 
-## HTTP Keluar: `$http.send`
+## Outbound HTTP: `$http.send`
 
-Function dapat memanggil API eksternal (Stripe, WhatsApp API, dll.) lewat
-`$http.send` — **async, kembalian Promise, dan hanya aktif jika admin
-mengisi Allowed HTTP Hosts pada function tersebut** (fail-safe: kosong =
-tanpa jaringan).
+Functions can call external APIs (Stripe, messaging APIs and so on) through
+`$http.send`. It is **async, returns a Promise, and only works when an admin has
+filled in the function's Allowed HTTP Hosts** (fail-safe: empty means
+no network access).
 
 ```javascript
-// async/await didukung penuh
+// async/await is fully supported
 const res = await $http.send({
   url: "https://api.stripe.com/v1/charges",
   method: "POST",
-  headers: { "Authorization": "Bearer sk_live_..." },
-  body: JSON.stringify({ amount: 1000, currency: "idr" }),
-  timeout: 5000,            // opsional, default 10s (max 30s)
+  headers: { "Authorization": "Bearer " + $env.STRIPE_KEY },
+  body: JSON.stringify({ amount: 1000, currency: "usd" }),
+  timeout: 5000,            // optional, default 10s (max 30s)
 });
 
 // res = { status, headers, body, truncated }
 return {
   httpStatus: res.status,
-  charge: res.json(),       // helper: parse body sebagai JSON
+  charge: res.json(),       // helper: parse the body as JSON
 };
 ```
 
-### Aturan Keamanan (4 lapis)
+### Security rules (4 layers)
 
-| Lapis | Perilaku |
+| Layer | Behavior |
 |---|---|
-| **Allowlist** | Host harus terdaftar di *Allowed HTTP Hosts* function. `api.stripe.com` = host itu saja; `*.github.com` = wildcard subdomain; `*` = semua host **publik**. |
-| **SSRF guard** | Loopback/private/link-local IP (termasuk `169.254.169.254` metadata cloud) selalu diblok kecuali host tsb terdaftar **literal** di allowlist (opt-in eksplisit untuk host internal). DNS di-resolve dan semua IP dicek. |
-| **Redirect** | Diikuti maksimal 3 hop, **setiap hop divalidasi ulang** (allowed-host → evil-host = blocked). |
-| **Budget** | Timeout per-request (AbortController), response body dibatasi **1 MB** (flag `truncated`), request body 256 KB, metode terbatas GET/POST/PUT/PATCH/DELETE/HEAD. |
+| **Allowlist** | The host must be listed in the function's *Allowed HTTP Hosts*. `api.stripe.com` matches only that host; `*.github.com` is a subdomain wildcard; `*` allows every **public** host. |
+| **SSRF guard** | Loopback, private and link-local IPs (including the `169.254.169.254` cloud metadata address) are always blocked unless that host is listed **literally** in the allowlist (an explicit opt-in for internal hosts). DNS is resolved and every IP is checked. |
+| **Redirects** | Followed for at most 3 hops, and **every hop is validated again** (allowed host → disallowed host = blocked). |
+| **Budget** | Per-request timeout (AbortController), response body capped at **1 MB** (`truncated` flag), request body capped at 256 KB, methods limited to GET/POST/PUT/PATCH/DELETE/HEAD. |
 
-Total anggaran waktu function (timeoutMs) **termasuk** waktu menunggu `$http`
-(wall-clock), jadi request lambat tidak bisa memperpanjang umur function.
+The function's total time budget (`timeoutMs`) **includes** time spent waiting on `$http`
+(wall clock), so a slow request cannot extend the function's lifetime.
 
 ---
 
-## Akses Database: `$db`
+## Database Access: `$db`
 
-`$db` memberi function akses **langsung ke database project — dalam proses yang
-sama**, tanpa lewat jaringan. Server, SQLite, dan runtime function hidup di satu
-proses, jadi tidak ada HTTP, tidak ada kredensial, dan tidak ada latensi jaringan.
+`$db` gives a function **direct, in-process access to the project database**,
+without going over the network. The server, SQLite and the function runtime share one
+process, so there is no HTTP, no credentials and no network latency.
 
-> Ini keunggulan struktural BaseForge: Supabase Edge Function harus memperlakukan
-> Postgres sebagai layanan remote ter-pool, dan Appwrite Function harus memanggil
-> REST API-nya sendiri. Di BaseForge, panggilannya langsung.
+> By comparison, Supabase Edge Functions treat Postgres as a pooled remote service,
+> and Appwrite Functions call Appwrite's own REST API. In BaseForge the call is direct.
 
-`$db` **mati secara default**. Nyalakan dengan `dbAccess: true` pada function
-(kolom `db_access`) — function lama tidak berubah perilaku.
+`$db` is **off by default**. Turn it on with `dbAccess: true` on the function
+(the `db_access` column); existing functions keep their behavior.
 
 ```js
-// Semua method mengembalikan Promise → pakai await
+// Every method returns a Promise, so use await
 const res = await $db.collection('investments').list({
-  filter: 'userId = "u1"',   // sintaks filter M04, sama dengan REST API
+  filter: 'userId = "u1"',   // same filter syntax as the REST API
   sort: '-created',
   page: 1,
-  perPage: 500,               // maksimum 500 per panggilan
+  perPage: 500,               // at most 500 per call
 });
 // → { page, perPage, totalItems, totalPages, items: [...] }
 
@@ -190,38 +191,40 @@ const upd  = await $db.collection('investments').update(id, { totalUnits: 42 });
 const gone = await $db.collection('investments').delete(id);     // boolean
 ```
 
-### `$db` berjalan sebagai admin — API rules TIDAK berlaku
+The filter syntax is described in the [REST API Reference](./api-reference.md#3-filter-syntax).
 
-Ini **disengaja**: tugas function justru menulis field yang rules larang ditulis
-client (agregat yang dikelola backend). Konsekuensinya, kode di dalam function
-adalah kode tepercaya — `$db` bisa membaca dan menulis collection yang ditolak
-untuk end user. Karena itu aksesnya opt-in per function.
+### `$db` runs as admin: API rules do NOT apply
 
-### Aturan Keamanan (4 gerbang)
+This is **intentional**: a function's job is often to write fields that the rules forbid
+clients from writing (aggregates maintained by the backend). As a consequence, code inside a
+function is trusted code: `$db` can read and write collections that end users are denied.
+That is why access is opt-in per function.
 
-| Gerbang | Perilaku |
+### Security rules (4 gates)
+
+| Gate | Behavior |
 |---|---|
-| **Opt-in** | `$db` hanya hidup kalau `dbAccess: true`. Memanggilnya saat mati → error `$db is not enabled for this function`. |
-| **Anti-rekursi** | Tulisan `$db` dari function yang **dipicu trigger** (depth ≥ 1) tidak memicu trigger lagi. Tanpa ini: trigger → function → tulis → trigger → tak hingga. Dipanggil dari HTTP/cron (depth 0), tulisan `$db` **tetap** memicu trigger. |
-| **Budget** | Maksimum **200** panggilan `$db` per eksekusi (`maxDbCalls`). Proses tunggal: satu function tidak boleh memonopoli event loop. |
-| **Collection sistem** | Nama berawalan `_` (`_auth_users`, `_functions`, `_collections`, …) selalu ditolak — mencegah eskalasi privilese dari sandbox. |
+| **Opt-in** | `$db` exists only when `dbAccess: true`. Calling it while disabled throws `$db is not enabled for this function`. |
+| **No recursion** | `$db` writes from a function **started by a trigger** (depth ≥ 1) do not fire triggers again. Without this: trigger → function → write → trigger → forever. When called from HTTP or cron (depth 0), `$db` writes **do** fire triggers. |
+| **Budget** | At most **200** `$db` calls per execution (`maxDbCalls`). The server is a single process, so one function must not monopolize the event loop. |
+| **System collections** | Names starting with `_` (`_auth_users`, `_functions`, `_collections`, …) are always rejected, which prevents privilege escalation from the sandbox. |
 
-Anggaran `timeoutMs` function tetap berlaku penuh, jadi loop `$db` yang panjang
-tetap dihentikan wall-clock.
+The function's `timeoutMs` budget still applies in full, so a long `$db` loop
+is still stopped by the wall clock.
 
 ---
 
 ## Secrets: `$env`
 
-Function yang memanggil layanan luar (Stripe, Twilio, webhook pihak ketiga)
-butuh credential. Menaruhnya **di dalam kode function** berarti credential
-tersimpan plaintext di `_functions.code`, terekspos via Admin API, dan tidak
-bisa di-rotate tanpa mengubah kode. `$env` memisahkan rahasia dari kode —
-persis *project secrets* Supabase dan *environment variables* Appwrite.
+Functions that call outside services (Stripe, Twilio, third-party webhooks)
+need credentials. Putting them **inside the function code** means they are
+stored in plaintext in `_functions.code`, exposed through the Admin API, and cannot
+be rotated without changing the code. `$env` separates secrets from code,
+like Supabase *project secrets* and Appwrite *environment variables*.
 
 ```js
-const key = $env.STRIPE_KEY;          // string, atau undefined jika belum diset
-if (!$env.STRIPE_KEY) throw new Error('STRIPE_KEY belum diset');
+const key = $env.STRIPE_KEY;          // a string, or undefined if not set
+if (!$env.STRIPE_KEY) throw new Error('STRIPE_KEY is not set');
 
 const res = await $http.send({
   url: 'https://api.stripe.com/v1/charges',
@@ -231,11 +234,11 @@ const res = await $http.send({
 });
 ```
 
-Rahasia disimpan **per function**, **terenkripsi at-rest** (AES-256-GCM, skema
-yang sama dengan mailer/MFA), dan didekripsi di host lalu disuntikkan sebagai
-objek `$env`. Key yang tidak diset bernilai `undefined` — konvensi `process.env`.
+Secrets are stored **per function**, **encrypted at rest** (AES-256-GCM, the same scheme
+used for the mailer and MFA), decrypted on the host and injected as the
+`$env` object. Keys that are not set are `undefined`, following the `process.env` convention.
 
-### Mengelola secrets (Admin API)
+### Managing secrets (Admin API)
 
 ```
 PUT    /api/admin/projects/:pid/functions/:name/secrets          { key, value }
@@ -243,45 +246,43 @@ GET    /api/admin/projects/:pid/functions/:name/secrets          → [{ key, has
 DELETE /api/admin/projects/:pid/functions/:name/secrets/:key
 ```
 
-### Aturan
+### Rules
 
-| Aturan | Perilaku |
+| Rule | Behavior |
 |---|---|
-| **Read-only** | Function **tidak bisa** menulis `$env` balik (write → error `$env is read-only`). Rotasi hanya lewat Admin API — satu function terkompromi tidak bisa mengubah rahasia function lain. |
-| **Tidak pernah terekspos** | Admin API hanya mengembalikan **metadata** (`key`, `hasValue`, `updated`) — nilai tidak pernah keluar lewat response. |
-| **Isolasi per function** | Secret milik function A tidak terlihat di `$env` function B. |
-| **Batas** | Maks **50** secrets per function, key `[A-Z][A-Z0-9_]` (maks 64), nilai maks **8 KB**. |
-| **Tanggung jawab pemilik** | Jangan `console.log($env.KEY)` — console bridge menangkap log function, jadi rahasia yang di-log akan masuk ke log. |
+| **Read-only** | A function **cannot** write back to `$env` (writing throws `$env is read-only`). Rotation only happens through the Admin API, so a compromised function cannot change another function's secrets. |
+| **Never exposed** | The Admin API only returns **metadata** (`key`, `hasValue`, `updated`); values never leave through a response. |
+| **Per-function isolation** | Function A's secrets are not visible in function B's `$env`. |
+| **Limits** | At most **50** secrets per function, keys matching `[A-Z][A-Z0-9_]` (up to 64 characters), values up to **8 KB**. |
+| **Owner's responsibility** | Do not `console.log($env.KEY)`: the console bridge captures function logs, so a logged secret ends up in the logs. |
 
-Rotasi = `PUT` ulang key yang sama dengan nilai baru; function yang sedang
-berjalan langsung memakai nilai baru pada eksekusi berikutnya **tanpa mengubah
-kode**.
+To rotate, `PUT` the same key again with the new value; the function uses the new
+value on its next execution **without any code change**.
 
 ---
 
 ## Module Registry: `$lib`
 
-Function adalah satu string kode tanpa `import`/`require`. Logika domain yang
-dipakai banyak function (mis. `shared/domain.ts` — di-import oleh beberapa
-function) akan terpaksa disalin ke setiap function: satu perbaikan bug harus
-disalin berkali-kali. `$lib` memisahkan kode bersama ke registry per project
-dan menyuntikkannya ke sandbox.
+A function is a single string of code with no `import` or `require`. Domain logic
+shared by several functions would otherwise have to be copied into each of them, so
+every bug fix would need to be copied several times too. `$lib` moves shared code into
+a per-project registry and injects it into the sandbox.
 
 ```js
-// Modul 'domain' di registry (boleh JS atau TypeScript — tipe di-strip):
+// Module 'domain' in the registry (JavaScript or TypeScript; types are stripped):
 //   export function calculateStreak(habit, logs) { ... }
 
-// Di function, tautkan modulnya (modules: ['domain']) lalu pakai:
+// In the function, link the module (modules: ['domain']) and use it:
 const streak = $lib.domain.calculateStreak(habit, logs);
 const summary = $lib.billing.computeMonthlyBillSummary(bills);
 ```
 
-Satu modul bisa dipakai **banyak function** — perbaikan bug di domain cukup
-di satu tempat. Modul ditulis JS biasa (`exports.x = ...` atau
-`module.exports = ...`) atau TypeScript (`export function` + `interface`);
-kompiler TypeScript bawaan server men-strip tipe saat modul disimpan.
+One module can be used by **many functions**, so a domain bug fix happens in
+one place. Modules are plain JavaScript (`exports.x = ...` or
+`module.exports = ...`) or TypeScript (`export function` + `interface`);
+the server's built-in TypeScript compiler strips the types when the module is saved.
 
-### Mengelola modul (Admin API)
+### Managing modules (Admin API)
 
 ```
 PUT    /api/admin/projects/:pid/modules/:name     { code }
@@ -290,67 +291,66 @@ GET    /api/admin/projects/:pid/modules/:name     → { name, code, updated }
 DELETE /api/admin/projects/:pid/modules/:name
 ```
 
-Function menautkan modul lewat `modules: string[]` saat POST/PATCH function.
+A function links modules through `modules: string[]` when the function is created or updated (POST/PATCH).
 
-### Aturan
+### Rules
 
-| Aturan | Perilaku |
+| Rule | Behavior |
 |---|---|
-| **Urutan eval** | Modul dieval sesuai urutan array `modules`. Modul yang lebih dulu bisa dipakai modul berikutnya lewat `$lib` yang sudah terisi. |
-| **Batas** | Maks **10** modul per function, maks **256 KB** per modul, nama `[a-z][a-z0-9_]`. |
-| **Satu isolate** | Modul berjalan di sandbox yang sama dengan function — mewarisi batas memori/timeout-nya dan tanpa akses host. Modul bisa memakai `$db`/`$env`/`$http` milik function pemanggil. |
-| **Validasi saat simpan** | Error sintaks modul ditolak saat `PUT`, bukan saat function dijalankan. |
+| **Evaluation order** | Modules are evaluated in the order of the `modules` array. Earlier modules can be used by later ones through the already-populated `$lib`. |
+| **Limits** | At most **10** modules per function, at most **256 KB** per module, names matching `[a-z][a-z0-9_]`. |
+| **One isolate** | Modules run in the same sandbox as the function: they inherit its memory and timeout limits and have no host access. A module can use the calling function's `$db`, `$env` and `$http`. |
+| **Validated on save** | Module syntax errors are rejected on `PUT`, not when the function runs. |
 
 ---
 
-## Batas Eksekusi: `timeoutMs` dan `memoryMb`
+## Execution Limits: `timeoutMs` and `memoryMb`
 
-Setiap function punya dua plafon yang **bisa diubah per function**:
+Every function has two ceilings that **can be changed per function**:
 
-| Plafon | Default | Rentang | Artinya |
+| Ceiling | Default | Range | Meaning |
 |---|---|---|---|
-| `timeoutMs` | **2000 ms** | 100 – **120.000 ms** | Anggaran wall-clock total (termasuk menunggu `$http`). Melewatinya → `timedOut`. |
-| `memoryMb` | **32 MB** | 16 – **256 MB** | Heap isolate. Melewatinya → `oom` ("exceeded the N MB memory limit"). |
+| `timeoutMs` | **2000 ms** | 100 – **120,000 ms** | Total wall-clock budget (including waiting on `$http`). Exceeding it → `timedOut`. |
+| `memoryMb` | **32 MB** | 16 – **256 MB** | Isolate heap. Exceeding it → `oom` ("exceeded the N MB memory limit"). |
 
-Function **berat** (agregasi besar, laporan, impor) bisa dinaikkan eksplisit:
+**Heavy** functions (large aggregations, reports, imports) can be raised explicitly:
 
 ```jsonc
-// POST /api/admin/projects/:pid/functions  atau  PATCH /api/admin/projects/:pid/functions/:name
+// POST /api/admin/projects/:pid/functions  or  PATCH /api/admin/projects/:pid/functions/:name
 { "timeoutMs": 120000, "memoryMb": 256 }
 ```
 
-Respons execute admin dan setiap entri riwayat eksekusi mencatat `durationMs` dan `memoryMb` yang benar-benar dipakai, sehingga plafon dapat dinaikkan berdasarkan pengukuran.
+The admin execute response and every execution-history entry record the `durationMs` and `memoryMb` actually used, so you can raise the ceilings based on measurements.
 
-### Kenapa plafonnya lebih ketat dari Appwrite/Supabase
+### Why the ceilings are tighter than Appwrite or Supabase
 
-Appwrite memberi ~15 menit (container per invocation), Supabase 150–400 detik.
-BaseForge memberi maks **120 detik** karena arsitekturnya berbeda: **satu
-event loop**. Satu function yang macet 2 menit menahan semua request lain di
-server, jadi plafon yang lebih ketat justru melindungi tenant lain. Function
-yang butuh lebih lama harus dipecah (atau pakai schedule + chunking), bukan
-diberi heap/waktu tanpa batas.
+Appwrite allows around 15 minutes (a container per invocation) and Supabase 150–400 seconds.
+BaseForge allows at most **120 seconds** because its architecture is different: **a single
+event loop**. One function stuck for 2 minutes holds up every other request on the
+server, so a tighter ceiling protects the other tenants. Functions that need longer
+should be split up (or use a schedule with chunking) rather than be given unlimited heap or time.
 
-> Catatan keamanan: function yang kehabisan memori **tidak mematikan server** —
-> isolate yang OOM dibersihkan dengan aman dan dilaporkan sebagai `oom`, bukan
-> crash proses.
+> Safety note: a function that runs out of memory **does not take the server down**.
+> The OOM isolate is disposed of safely and reported as `oom`, not as a
+> process crash.
 
 ---
 
-## Riwayat Eksekusi
+## Execution History
 
-Setiap eksekusi function dicatat ke `_function_logs` — dari mana pun pemicunya:
-invoke admin (`callable`), invoke publik (`public`), database trigger
-(`trigger`), dan cron (`schedule`). Tanpa ini, hasil function hanya ada di
-stdout server dan hilang saat restart.
+Every function execution is recorded in `_function_logs`, whatever started it:
+admin invocation (`callable`), public invocation (`public`), database trigger
+(`trigger`) and cron (`schedule`). Without this, function results would only exist in
+the server's stdout and would be lost on restart.
 
-### Membaca riwayat (Admin API)
+### Reading the history (Admin API)
 
 ```
-GET /api/admin/projects/:pid/functions/:name/logs?page&perPage   → satu function
-GET /api/admin/projects/:pid/logs?page&perPage                   → semua function
+GET /api/admin/projects/:pid/functions/:name/logs?page&perPage   → one function
+GET /api/admin/projects/:pid/logs?page&perPage                   → all functions
 ```
 
-Setiap entri membawa:
+Each entry contains:
 
 ```jsonc
 {
@@ -366,16 +366,16 @@ Setiap entri membawa:
 }
 ```
 
-### Aturan
+### Rules
 
-| Aturan | Perilaku |
+| Rule | Behavior |
 |---|---|
-| **Satu gerbang** | Pencatatan di `runFunctionCode`, bukan di call site — pemanggil mana pun (kini & nanti) otomatis tercatat. |
-| **Tahan-gagal** | Kegagalan logging (DB locked, dll) **tidak pernah** menggagalkan eksekusi. Observability tidak lebih penting dari hasil. |
-| **Retensi 200** | Hanya 200 eksekusi terbaru per function yang disimpan (≈3 bulan untuk cron harian) — cukup untuk debug tanpa membebani backup. |
-| **Urutan** | Terbaru dulu (`created DESC`). Kolom `source` membedakan cron tengah malam dari admin yang sedang mengetes. |
+| **Single gate** | Recording happens in `runFunctionCode`, not at each call site, so every caller (current and future) is recorded automatically. |
+| **Failure-tolerant** | A logging failure (database locked and so on) **never** fails the execution. Observability does not take priority over the result. |
+| **Retention of 200** | Only the 200 most recent executions per function are kept (about 3 months for a daily cron), enough for debugging without bloating backups. |
+| **Order** | Newest first (`created DESC`). The `source` column tells a midnight cron run apart from an admin who is testing. |
 
-Bersihkan riwayat satu function:
+Clear one function's history:
 
 ```
 DELETE /api/admin/projects/:pid/functions/:name/logs
@@ -383,10 +383,10 @@ DELETE /api/admin/projects/:pid/functions/:name/logs
 
 ---
 
-## Mengelola Function dari Dashboard
+## Managing Functions from the Dashboard
 
-1. Buka project, lalu menu **Functions**.
-2. Klik **New Function**.
-3. Isi nama dan kode, lalu atur timeout, memori, dan status aktif.
-4. Tambahkan trigger (collection dan aksi) atau jadwal cron beserta zona waktunya.
-5. Gunakan **Run** untuk menjalankan function dengan payload JSON uji dan melihat hasil serta log-nya.
+1. Open the project, then **Functions**.
+2. Click **New Function**.
+3. Enter the name and code, then set the timeout, memory and enabled state.
+4. Add a trigger (collection and action) or a cron schedule with its time zone.
+5. Use **Run** to execute the function with a test JSON payload and see its result and logs.
