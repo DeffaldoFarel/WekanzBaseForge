@@ -26,6 +26,25 @@ export interface RequestContext {
   auth: { id: string; email: string; verified?: boolean } | null;
 }
 
+// ─── `~` / `!~`: satu semantik untuk SQL (list) dan JS (view/update/delete) ──
+// Kontrak (docs/api-reference.md): `field ~ "kata"` = SUBSTRING literal.
+// `%` dan `_` di nilai di-escape supaya tidak menjadi wildcard LIKE — dulu
+// `title ~ "a_b"` cocok dengan "axb" di LIST tetapi tidak di VIEW.
+// Case-insensitive hanya untuk ASCII, persis perilaku LIKE bawaan SQLite.
+
+export function likeContainsPattern(value: unknown): string {
+  const escaped = String(value ?? '').replace(/[\\%_]/g, (c) => `\\${c}`);
+  return `%${escaped}%`;
+}
+
+function asciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
+export function likeContains(haystack: unknown, needle: unknown): boolean {
+  return asciiLower(String(haystack)).includes(asciiLower(String(needle ?? '')));
+}
+
 export function resolveRequestValue(path: string, ctx: RequestContext | undefined): string | number | boolean | null {
   // Hanya @request.* yang dikenali — @ lain ditolak (bukan error crash,
   // tapi null → 1=0, default aman).
@@ -97,8 +116,8 @@ function walkComparison(
       case '>=': truth = (reqVal as number) >= (litVal as number); break;
       case '<': truth = (reqVal as number) < (litVal as number); break;
       case '<=': truth = (reqVal as number) <= (litVal as number); break;
-      case '~': truth = String(reqVal).includes(String(litVal)); break;
-      case '!~': truth = !String(reqVal).includes(String(litVal)); break;
+      case '~': truth = reqVal !== null && likeContains(reqVal, litVal); break;
+      case '!~': truth = reqVal !== null && !likeContains(reqVal, litVal); break;
       default: throw new Error(`Unsupported operator: '${node.operator}'`);
     }
     return truth ? '1=1' : '1=0';
@@ -153,12 +172,12 @@ function walkComparison(
       params.push(value);
       return `${col} <= ?`;
     case '~':
-      // "mengandung" → LIKE %nilai%
-      params.push(`%${value}%`);
-      return `${col} LIKE ?`;
+      // "mengandung" → LIKE %nilai% (wildcard di nilai di-escape)
+      params.push(likeContainsPattern(value));
+      return `${col} LIKE ? ESCAPE '\\'`;
     case '!~':
-      params.push(`%${value}%`);
-      return `${col} NOT LIKE ?`;
+      params.push(likeContainsPattern(value));
+      return `${col} NOT LIKE ? ESCAPE '\\'`;
     default:
       throw new Error(`Unsupported operator: '${node.operator}'`);
   }
@@ -191,10 +210,10 @@ function anyMatchToSql(
 
   // Normalisasi value untuk perbandingan elemen JSON
   let cmpValue: string | number | boolean | null;
-  let likeValue: string | null = null;
+  // Sama dengan `~` biasa: substring literal, wildcard di-escape.
+  const likeValue = likeContainsPattern(value);
   if (typeof value === 'string') {
     cmpValue = value;
-    likeValue = `%${value}%`;
   } else if (value === null || typeof value === 'number' || typeof value === 'boolean') {
     cmpValue = value as string | number | boolean;
   } else {
@@ -226,10 +245,10 @@ function anyMatchToSql(
       return inner(`value <= ?`);
     case '~':
       params.push(likeValue);
-      return inner(`value LIKE ?`);
+      return inner(`value LIKE ? ESCAPE '\\'`);
     case '!~':
       params.push(likeValue);
-      return `NOT EXISTS (SELECT 1 FROM json_each(${col}) WHERE json_each.value LIKE ?)`;
+      return `NOT EXISTS (SELECT 1 FROM json_each(${col}) WHERE json_each.value LIKE ? ESCAPE '\\')`;
     default:
       throw new Error(`Unsupported any-match operator: '?${baseOp}'`);
   }

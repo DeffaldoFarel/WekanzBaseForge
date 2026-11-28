@@ -4,7 +4,7 @@
 // Singleton di proses server:
 //   setInterval(30s):
 //     untuk tiap function enabled dengan schedule:
-//       cronMatches(schedule, now) && belum jalan di menit ini
+//       scheduleMatches(fn, now) && belum jalan di menit ini
 //       → run sandbox dengan req = { scheduled: true, time }
 //
 // SEMANTIK (diakui jujur di jurnal):
@@ -15,7 +15,7 @@
 
 import { listFunctions, StoredFunction } from './functionsStore.js';
 import { getSecretsForFunction } from './secretsStore.js';
-import { cronMatches, cronMatchesInTimezone } from './cronParser.js';
+import { cronMatchesInTimezone } from './cronParser.js';
 import { runFunctionCode, FunctionRunResult } from './functionRunner.js';
 import { fireTriggersSafe } from './triggerExecutor.js';
 import { listProjects } from './platformDb.js';
@@ -25,6 +25,19 @@ import { realtimeHub } from './realtime.js';
 import type { DatabaseSync } from 'node:sqlite';
 
 const CHECK_INTERVAL_MS = 30_000;
+
+/**
+ * Apakah schedule function cocok dengan `now`? Selalu dievaluasi di zona
+ * function (default UTC). Dulu jalur default memakai cronMatches() yang
+ * membaca jam LOKAL server — di host WIB jadwal "UTC" bergeser 7 jam.
+ */
+export function scheduleMatches(
+  fn: Pick<StoredFunction, 'schedule' | 'timezone'>,
+  now: Date
+): boolean {
+  if (!fn.schedule) return false;
+  return cronMatchesInTimezone(fn.schedule, now, fn.timezone || 'UTC');
+}
 
 class Scheduler {
   private timer: NodeJS.Timeout | null = null;
@@ -113,10 +126,7 @@ class Scheduler {
         // M39: evaluasi cron dalam timezone function (default UTC)
         // fn.timezone = IANA name (e.g. "Asia/Jakarta") — Intl.DateTimeFormat
         // handle DST otomatis, tidak perlu hard-coded offset
-        const matches = fn.timezone && fn.timezone !== 'UTC'
-          ? cronMatchesInTimezone(fn.schedule, now, fn.timezone)
-          : cronMatches(fn.schedule, now);
-        if (!matches) continue;
+        if (!scheduleMatches(fn, now)) continue;
 
         // Tandai SEBELUM run — kalau crash, tetap tidak diulang menit ini
         this.lastRunMinute.set(runKey, minuteKey);

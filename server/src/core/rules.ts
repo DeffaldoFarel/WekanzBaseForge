@@ -13,7 +13,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import { FieldDefinition } from './fieldTypes.js';
-import { filterToSql, RequestContext, resolveRequestValue } from './query/sqlBuilder.js';
+import { filterToSql, likeContains, RequestContext, resolveRequestValue } from './query/sqlBuilder.js';
 import { tokenize } from './query/lexer.js';
 import { parse, type AstNode } from './query/parser.js';
 
@@ -124,7 +124,9 @@ function evalComparison(left: unknown, op: string, right: unknown): boolean {
   if (op.startsWith('?')) {
     const base = op.slice(1);
     const arr = Array.isArray(left) ? left : [];
+    // Negasi any-match = "TIDAK ADA elemen yang cocok" (NOT EXISTS di SQL)
     if (base === '!=') return !arr.some((el) => evalComparison(el, '=', right));
+    if (base === '!~') return !arr.some((el) => evalComparison(el, '~', right));
     return arr.some((el) => evalComparison(el, base, right));
   }
 
@@ -148,10 +150,10 @@ function evalComparison(left: unknown, op: string, right: unknown): boolean {
       return cmpNum(left, right) <= 0;
     case '~':
       if (isNull(left)) return false;
-      return String(left).toLowerCase().includes(String(right ?? '').toLowerCase());
+      return likeContains(left, right);
     case '!~':
       if (isNull(left)) return false;
-      return !String(left).toLowerCase().includes(String(right ?? '').toLowerCase());
+      return !likeContains(left, right);
     default:
       return false;
   }

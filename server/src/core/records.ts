@@ -1105,7 +1105,7 @@ export function listRecords(
   // ── M17b: full-text search (FTS5) ──
   // Hanya aktif kalau collection punya field options.fulltext (ada FTS table).
   // search user di-sanitasi (quote per token + prefix terakhir).
-  let fromClause = `"${collection}"`;
+  const fromClause = `"${collection}"`;
   const searchParams: unknown[] = [];
   const ftsCols = meta.type === 'base' ? ftsFields(meta) : null;
   if (options.search && options.search.trim() !== '' && ftsCols) {
@@ -1114,8 +1114,11 @@ export function listRecords(
       // search kosong setelah sanitasi → hasil kosong (konsisten filter tak cocok)
       return { page, perPage, totalItems: 0, totalPages: 1, items: [] };
     }
-    fromClause = `"${collection}" JOIN "${ftsTableName(collection)}" ON "${collection}"."id" = "${ftsTableName(collection)}"."record_id"`;
-    whereParts.push(`"${ftsTableName(collection)}" MATCH ?`);
+    // Subquery, BUKAN JOIN: tabel FTS punya kolom bernama sama dengan field
+    // fulltext ("title"), jadi JOIN membuat filter/rule/sort `"title"` menjadi
+    // "ambiguous column name". Dengan IN (...) kolom FTS tidak masuk scope luar.
+    const fts = ftsTableName(collection);
+    whereParts.push(`"${collection}"."id" IN (SELECT "record_id" FROM "${fts}" WHERE "${fts}" MATCH ?)`);
     searchParams.push(ftsQuery);
   }
   const whereSqlFts = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
@@ -1132,7 +1135,7 @@ export function listRecords(
   }
 
   // ── Hitung total (untuk pagination) ──
-  // M17b: pakai whereSqlFts (sudah termasuk MATCH) + fromClause (join FTS)
+  // M17b: pakai whereSqlFts (sudah termasuk subquery MATCH)
   // URUTAN PARAM: params dulu (rule/filter — whereParts awal), search belakangan
   // (MATCH push dilakukan SETELAH rule/filter pada whereParts).
   const countRow = db

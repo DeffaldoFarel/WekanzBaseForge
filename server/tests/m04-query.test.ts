@@ -135,8 +135,10 @@ test('M04 sqlBuilder: filter kompleks dari dokumen konsep', () => {
 
 test('M04 sqlBuilder: operator ~ menjadi LIKE dengan wildcard', () => {
   const { where, params } = filterToSql('title ~ "ola"', habitFields);
-  assert.equal(where, '"title" LIKE ?');
+  assert.equal(where, `"title" LIKE ? ESCAPE '\\'`);
   assert.deepEqual(params, ['%ola%']);
+  // `%`/`_` di nilai adalah karakter literal (substring), bukan wildcard
+  assert.deepEqual(filterToSql('title ~ "5%_a"', habitFields).params, ['%5\\%\\_a%']);
 });
 
 test('M04 sqlBuilder: semua operator perbandingan', () => {
@@ -145,7 +147,7 @@ test('M04 sqlBuilder: semua operator perbandingan', () => {
   assert.equal(filterToSql('streak >= 5', habitFields).where, '"streak" >= ?');
   assert.equal(filterToSql('streak < 5', habitFields).where, '"streak" < ?');
   assert.equal(filterToSql('streak <= 5', habitFields).where, '"streak" <= ?');
-  assert.equal(filterToSql('title !~ "x"', habitFields).where, '"title" NOT LIKE ?');
+  assert.equal(filterToSql('title !~ "x"', habitFields).where, `"title" NOT LIKE ? ESCAPE '\\'`);
 });
 
 test('M04 sqlBuilder: null menjadi IS NULL / IS NOT NULL', () => {
