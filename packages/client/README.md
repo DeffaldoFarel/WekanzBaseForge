@@ -1,4 +1,4 @@
-# @wekanz/baseforge 🚀
+# @wekanz/baseforge
 
 Official lightweight, zero-dependency TypeScript & JavaScript SDK for **WekanzBaseForge** BaaS platform.
 
@@ -6,7 +6,7 @@ Designed with ergonomics similar to PocketBase, making integration with modern f
 
 ---
 
-## 📦 Installation
+## Installation
 
 ```bash
 npm install @wekanz/baseforge
@@ -14,7 +14,7 @@ npm install @wekanz/baseforge
 
 ---
 
-## ⚡ Quick Start
+## Quick Start
 
 ```typescript
 import { BaseForge } from '@wekanz/baseforge';
@@ -62,7 +62,7 @@ await bf.collection('posts').delete(post.id);
 
 ---
 
-## 🆔 Custom Document ID (migrasi Appwrite/PocketBase)
+## Custom Document ID (migrasi Appwrite/PocketBase)
 
 Buat record dengan ID pilihan Anda — misalnya untuk mempertahankan ID yang
 sudah ada dari backend lama, atau ID komposit seperti `userId_theme`:
@@ -78,7 +78,7 @@ const pref = await bf.collection('preferences').createWithId(
 
 ---
 
-## 🔐 Auth & Session (long-running SPA ready)
+## Auth & Session (long-running SPA ready)
 
 Access token (15 menit) + refresh token. **401 auto-refresh bekerja
 otomatis** di semua service: request yang kedaluwarsa memicu satu refresh
@@ -97,7 +97,7 @@ await bf.auth.logout();               // cabut sesi di server + clear store
 AuthStore: `LocalStorageAuthStore` (browser, default) dan
 `MemoryAuthStore` (SSR/Node) — pilih via `new BaseForge({ authStore })`.
 
-### ⚠️ Security: Token Storage (baca sebelum production)
+### Security: Token Storage (baca sebelum production)
 
 Di browser, default `LocalStorageAuthStore` **mempersist `refreshToken` ke
 `localStorage`**. Access token berumur pendek (~15 menit), tapi refresh token
@@ -109,15 +109,15 @@ Pilihan Anda, sesuai model ancaman:
 
 | Store | Persist? | Cocok untuk |
 |---|---|---|
-| `LocalStorageAuthStore` (default browser) | ✅ login bertahan antar reload | SPA biasa — **pastikan permukaan XSS minim** (framework modern + tanpa `dangerouslySetInnerHTML` pada data user) |
-| `MemoryAuthStore` | ❌ hilang saat reload | Aplikasi berisiko tinggi / ingin sesi per-tab: user login ulang setelah reload — refresh token tidak pernah menyentuh storage yang bisa dibaca script |
+| `LocalStorageAuthStore` (default browser) | Ya — login bertahan antar reload | SPA biasa — **pastikan permukaan XSS minim** (framework modern + tanpa `dangerouslySetInnerHTML` pada data user) |
+| `MemoryAuthStore` | Tidak — hilang saat reload | Aplikasi berisiko tinggi / ingin sesi per-tab: user login ulang setelah reload — refresh token tidak pernah menyentuh storage yang bisa dibaca script |
 
 ```typescript
 import { BaseForge, MemoryAuthStore } from '@wekanz/baseforge';
 
 // Opt-in sesi non-persist (refresh token hanya di memori):
 const bf = new BaseForge({
-  baseUrl: 'https://baseforge.wekanz.id',
+  baseUrl: 'https://baseforge.example.com',
   projectId: 'PROJECT_ID',
   authStore: new MemoryAuthStore(),
 });
@@ -128,7 +128,7 @@ dua pilihan yang ada hari ini.
 
 ---
 
-## 📁 File Uploads & Thumbnails
+## File Uploads & Thumbnails
 
 ```typescript
 const formData = new FormData();
@@ -146,20 +146,23 @@ const thumbUrl = bf.files.getUrl('photos', record.id, record.image, {
 
 ### Bucket Storage (file decoupled dari record)
 
-Upload file tanpa record — dapat `fileId` untuk disematkan di mana saja
-(rich text editor, attachments). Determinate `fileId` = overwrite idempoten
-(cocok untuk migrasi dari Appwrite/Firebase).
+Upload file tanpa record. Hasilnya berupa `fileId` yang dapat disematkan di mana saja
+(rich text editor, lampiran). Dengan `fileId` yang ditentukan sendiri, upload ulang
+menimpa file yang sama (berguna saat migrasi dari Appwrite atau Firebase).
 
 ```typescript
-const file = await bf.files.upload(formData);        // → { fileId, url, ... }
-const url = bf.files.getBucketUrl(file.fileId);       // serve publik + cache
-await bf.files.list();                                // file milik user aktif
-await bf.files.delete(file.fileId);                   // owner/admin only
+const file = await bf.files.uploadToBucket(blob, 'catatan.pdf'); // { fileId, url, ... }
+const url = bf.files.getBucketUrl(file.fileId);   // URL publik untuk disematkan
+const files = await bf.files.listBucketFiles();     // file milik pengguna aktif
+await bf.files.deleteBucketFile(file.fileId);      // hanya pemilik file
+
+// fileId deterministik (mis. saat migrasi): upload ulang dengan ID yang sama menimpa file
+await bf.files.uploadToBucket(blob, 'catatan.pdf', { fileId: 'legacy-123' });
 ```
 
 ---
 
-## 📡 Realtime Subscriptions (SSE, auto-reconnect)
+## Realtime Subscriptions (SSE, auto-reconnect)
 
 Koneksi SSE yang putus (network glitch, proxy timeout, server restart)
 **otomatis reconnect** dengan exponential backoff (1s → 30s cap), me-re-sync
@@ -181,7 +184,7 @@ await unsubscribe(); // guard: unsubscribe ≠ koneksi putus
 
 ---
 
-## ⚡ Callable Functions
+## Callable Functions
 
 ```typescript
 const response = await bf.functions.execute('calculateDiscount', {
@@ -195,6 +198,6 @@ console.log('Logs:', response.logs);
 
 ---
 
-## 🛡️ License
+## License
 
 MIT

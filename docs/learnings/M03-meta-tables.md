@@ -2,13 +2,13 @@
 
 > **Konsep yang dipelajari:** schema-as-data, SQL generation, tipe field dinamis — inti arsitektur PocketBase.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Membangun sistem di mana **skema collection disimpan sebagai DATA di dalam database itu sendiri**, dan SQL (`CREATE TABLE` dll.) di-generate secara otomatis dari data itu.
 
 Ini adalah "rahasia" terbesar PocketBase — dan konsep paling elegan di seluruh fase SQL Database.
 
-## 🧠 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Di M02, kita menulis ini dengan TANGAN:
 
@@ -23,7 +23,7 @@ CREATE TABLE habits (
 
 Tapi PocketBase tidak menulis SQL untuk setiap collection. Kalau kamu membuat collection "posts" lewat UI-nya, tabel `posts` terbentuk otomatis. Bagaimana?
 
-## 💡 Ide Jeniusnya: Skema itu Data
+## Ide Jeniusnya: Skema itu Data
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -51,7 +51,7 @@ Tapi PocketBase tidak menulis SQL untuk setiap collection. Kalau kamu membuat co
 
 Inilah pola "meta-database" yang sama dengan M00 (`platform.db` menyimpan data TENTANG projects) — sekarang di level yang lebih dalam.
 
-## 📐 Desain M03
+## Desain M03
 
 ### Tipe field yang didukung (subset PocketBase)
 
@@ -114,14 +114,14 @@ function fieldToSql(field): string {
 // req(field) = field.required ? 'NOT NULL' : ''
 ```
 
-## ⚠️ Aturan Penting (yang juga berlaku di PocketBase)
+## Aturan Penting (yang juga berlaku di PocketBase)
 
 1. **Nama collection & field divalidasi** — hanya `[a-z0-9_]` supaya aman disisipkan ke SQL (nama tidak bisa lewat parameter binding!)
 2. **Tambah kolom** = `ALTER TABLE ADD COLUMN` — aman
 3. **Hapus/ubah tipe kolom** = SQLite tidak bisa `DROP COLUMN` dengan mudah → untuk M03 kita batasi: hanya bisa TAMBAH kolom, tidak bisa hapus/ubah tipe (PocketBase punya mekanisme table-rebuild untuk ini — advanced!)
 4. **`_collections` diawali underscore** — konvensi PocketBase: underscore = tabel sistem, jangan disentuh user
 
-## 📁 File yang Dibangun
+## File yang Dibangun
 
 ```
 server/src/core/
@@ -133,7 +133,7 @@ docs/learnings/
 └── M03-meta-tables.md  ← jurnal ini
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] `_collections` tabel meta terbentuk
 - [ ] `defineCollection` membuat tabel asli dengan kolom yang benar
@@ -144,13 +144,13 @@ docs/learnings/
 - [ ] INSERT record ke tabel hasil generate → bekerja (bukti nyata!)
 - [ ] Test lulus + jurnal diisi
 
-## 🌉 Jembatan ke M04/M05
+## Jembatan ke M04/M05
 
 Setelah tabel bisa terbentuk dari data, dua pertanyaan berikutnya:
 1. "Bagaimana cara QUERY-nya?" → M04: query parser (filter string → SQL)
 2. "Bagaimana CRUD-nya lewat API?" → M05: record API generik
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Skema itu DATA, dan itu mengubah segalanya
 Selama M02, skema ada di kepala programmer (ditulis tangan sebagai SQL).
@@ -196,4 +196,4 @@ Sekarang tabel bisa terbentuk dari data. Dua pertanyaan berikutnya:
 2. "Bagaimana CRUD-nya lewat API?" → M05: record API generik
    (satu set endpoint untuk SEMUA collection)
 
-## ✅ Status: SELESAI (9/9 test lulus, bukti nyata tabel generate berfungsi) — 2026-09-11
+## Status: SELESAI (9/9 test lulus, bukti nyata tabel generate berfungsi) — 2026-09-11

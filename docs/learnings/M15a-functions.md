@@ -2,7 +2,7 @@
 
 > **Konsep:** menjalankan kode JavaScript milik user di sandbox `node:vm` — tanpa `require`, tanpa `process`, dengan timeout — lalu menyimpannya sebagai data (schema-as-data lagi!) dan mengekspos endpoint callable.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Database + Auth + Storage + Realtime semua REAKTIF — mereka menjawab
 request. **Functions = logika custom** yang berjalan di server:
@@ -10,18 +10,18 @@ validasi kompleks, integrasi API pihak ketiga, kalkulasi khusus.
 Firebase menyebutnya Cloud Functions; kita membuat versi mini sendiri
 dari `node:vm` (zero dependency — konsisten dengan filosofi BaseForge).
 
-## 🧠 Bagaimana VM Isolation Bekerja
+## Bagaimana VM Isolation Bekerja
 
 `node:vm` membuat V8 context BARU — dunia paralel dengan globals sendiri:
 
 ```
 Host (server)                    Sandbox (function)
 ─────────────────                ─────────────────────
-process          ✗ TIDAK lolos   process      → undefined
-require          ✗ TIDAK lolos   require      → undefined
-fs, os           ✗ TIDAK lolos   (tidak ada)
-JSON, Math, Date ✓ bawaan JS     JSON, Math ✓ (fresh copies)
-yang KITA kirim  →               req, console ✓ (satu-satunya jendela!)
+process          [X] TIDAK lolos   process      → undefined
+require          [X] TIDAK lolos   require      → undefined
+fs, os           [X] TIDAK lolos   (tidak ada)
+JSON, Math, Date [OK] bawaan JS     JSON, Math [OK] (fresh copies)
+yang KITA kirim  →               req, console [OK] (satu-satunya jendela!)
 ```
 
 Kode user dibungkus IIFE: `(function(){ ...kode... })()` — supaya
@@ -36,7 +36,7 @@ terhentikan oleh timeout sinkron — limitation yang diakui.)
 subprocess. Untuk BaseForge (kode dari admin/DIY developer), vm +
 timeout + tanpa host access = isolasi yang tepat sasaran.
 
-## 📡 Kontrak Function
+## Kontrak Function
 
 ```js
 // kode function (disimpan di tabel _functions):
@@ -47,7 +47,7 @@ console.log('dipanggil dengan', req.body);
 return { total, pakaiPPN: total > 100000 };
 ```
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 core/functionsStore.ts  → tabel _functions (schema-as-data!) + CRUD
@@ -67,7 +67,7 @@ POST   /api/admin/projects/:pid/functions/:name/execute → jalankan (admin)
 POST   /api/p/:pid/functions/:name/execute              → jalankan (public, hanya jika enabled)
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Sandbox: process/require undefined; timeout menghentikan infinite loop
 - [ ] Console log tertangkap & dibatasi (max 100 baris)
@@ -77,7 +77,7 @@ POST   /api/p/:pid/functions/:name/execute              → jalankan (public, ha
 - [ ] Integration test HTTP nyata
 - [ ] Jurnal + commit
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Sandbox = dunia yang KITA isi
 `vm.createContext({ console, req, JSON, Math })` — kode user HANYA
@@ -111,4 +111,4 @@ Ini menggantikan "deploy/un-deploy" Firebase dengan SATU kolom boolean
 — dan karena function tidak pernah benar-benar "dideploy" (hidup di
 DB yang sama), tidak ada masalah version drift.
 
-## ✅ Status: SELESAI — 13/13 test M15a (sandbox+HTTP), 220/220 total — 2026-09-12
+## Status: SELESAI — 13/13 test M15a (sandbox+HTTP), 220/220 total — 2026-09-12

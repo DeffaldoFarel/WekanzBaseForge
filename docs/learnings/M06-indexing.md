@@ -2,13 +2,13 @@
 
 > **Konsep yang dipelajari:** B-Tree, bagaimana index mempercepat pencarian, EXPLAIN QUERY PLAN, dan trade-off index pada write.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Memahami **kenapa index membuat pencarian ratusan kali lebih cepat** — bukan dari teori, melainkan dengan MEMBUKTIKANNYA lewat benchmark: query yang sama, dengan dan tanpa index, pada data yang besar.
 
 Ini menjawab "keluhan #3" dari M01: *"pencarian harus membaca semua"*.
 
-## 🧠 Analogi Inti: Daftar Isi Buku
+## Analogi Inti: Daftar Isi Buku
 
 ```
 TANPA INDEX (full scan):
@@ -22,7 +22,7 @@ DENGAN INDEX (B-Tree):
 
 Index adalah **struktur data terpisah yang terurut**, memungkinkan database melompat langsung ke data yang relevan alih-alih membaca semuanya.
 
-## 🌳 B-Tree Sekilas (cukup untuk memahami)
+## B-Tree Sekilas (cukup untuk memahami)
 
 ```
             [M]
@@ -39,22 +39,22 @@ Kompleksitas: O(log N) vs O(N) full scan
   N = 1.000.000 → log N ≈ 20.  Itulah kenapa 100-1000x lebih cepat.
 ```
 
-## 🔍 EXPLAIN QUERY PLAN — "mata" database
+## EXPLAIN QUERY PLAN — "mata" database
 
 SQLite bisa MENUNJUKKAN cara dia mengeksekusi query:
 
 ```sql
 EXPLAIN QUERY PLAN SELECT * FROM habits WHERE streak > 5;
 
--- Tanpa index:  SCAN habits            ← membaca SEMUA baris 😱
--- Dengan index: SEARCH habits USING INDEX idx_streak (streak>?)  ✨
+-- Tanpa index:  SCAN habits            ← membaca SEMUA baris
+-- Dengan index: SEARCH habits USING INDEX idx_streak (streak>?)
 ```
 
 Kata kunci:
 - `SCAN` = full scan (baca semua) — lambat untuk data besar
 - `SEARCH ... USING INDEX` = pakai index — cepat!
 
-## 📐 Yang Dibangun di M06
+## Yang Dibangun di M06
 
 ### 1. Definisi index di skema collection
 ```typescript
@@ -81,14 +81,14 @@ Query streak > X pada 50.000 record:
 Setiap INSERT/UPDATE harus juga mengupdate index.
 Buktikan: insert dengan 3 index vs tanpa index.
 
-## ⚠️ Kapan Index TIDAK Dipakai (edge cases penting!)
+## Kapan Index TIDAK Dipakai (edge cases penting!)
 
 Index bisa "tidak terpakai" oleh optimizer:
 - `WHERE streak * 2 > 10` — fungsi/operasi pada kolom
 - `WHERE title LIKE '%abc'` — wildcard di AWAL (tidak bisa pakai urutan)
 - Tabel terlalu kecil — full scan lebih murah
 
-## 📁 File yang Dibangun
+## File yang Dibangun
 
 ```
 server/src/core/
@@ -99,7 +99,7 @@ docs/learnings/
 └── M06-indexing.md  ← jurnal ini
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Index bisa didefinisikan di skema collection → CREATE INDEX terbentuk
 - [ ] EXPLAIN QUERY PLAN menunjukkan SCAN (tanpa index) vs SEARCH (dengan)
@@ -108,7 +108,7 @@ docs/learnings/
 - [ ] Composite index bekerja
 - [ ] Test lulus + jurnal diisi
 
-## 📝 Hasil Benchmark & Aha! Moments
+## Hasil Benchmark & Aha! Moments
 
 ### Hasil benchmark (angka nyata, 11 Sep 2026)
 
@@ -151,4 +151,4 @@ Sekarang query sudah cepat. Tapi ada pertanyaan tersisa dari M01/M02:
 Kita sudah menyentuh transaksi — sekarang saatnya masuk ke dalam:
 WAL, atomicity, dan crash recovery. Itulah M07.
 
-## ✅ Status: SELESAI (6/6 test M06, 57/57 total) — 2026-09-11
+## Status: SELESAI (6/6 test M06, 57/57 total) — 2026-09-11

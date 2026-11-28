@@ -2,7 +2,7 @@
 
 > **Konsep yang dipelajari:** menggabungkan skema (M03) + query parser (M04) menjadi API CRUD generik, validasi data, pagination, dan serialize/deserialize tipe.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Membangun **satu set fungsi CRUD yang bekerja untuk SEMUA collection** — tanpa hardcode nama collection atau field-nya. Inilah yang membuat PocketBase bisa melayani collection apa pun yang kamu buat.
 
@@ -13,7 +13,7 @@ await listRecords(db, 'posts',  { filter: 'title ~ "sqlite"', sort: '-created' }
 await createRecord(db, 'habits', { title: 'Olahraga', streak: 7 });
 ```
 
-## 🧠 Masalah yang Harus Dipecahkan
+## Masalah yang Harus Dipecahkan
 
 ### 1. Serialize/Deserialize tipe
 Database menyimpan SEMUANYA sebagai teks/angka mentah. Tapi user mengirim/mengharap tipe yang benar:
@@ -42,7 +42,7 @@ sort: '-streak,+created'  →  ORDER BY streak DESC, created ASC
 ```
 `-` = descending, `+` = ascending (konvensi PocketBase).
 
-## 📐 API yang Dibangun
+## API yang Dibangun
 
 ```typescript
 interface ListResult {
@@ -61,7 +61,7 @@ listRecords(db, collection, options)        → ListResult
   options: { filter?, sort?, page?, perPage? }
 ```
 
-## 📁 File yang Dibangun
+## File yang Dibangun
 
 ```
 server/src/core/
@@ -72,7 +72,7 @@ docs/learnings/
 └── M05-record-api.md  ← jurnal ini
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] createRecord generate id + timestamps otomatis
 - [ ] Validasi field bekerja (tipe salah → ditolak dengan pesan jelas)
@@ -83,12 +83,12 @@ docs/learnings/
 - [ ] SATU set fungsi bekerja untuk 2 collection berbeda (bukti generik!)
 - [ ] Test lulus + jurnal diisi
 
-## 🌉 Jembatan ke M06
+## Jembatan ke M06
 
 Setelah CRUD bekerja, pertanyaan berikutnya: "bagaimana membuat query
 `streak > 5` CEPAT saat datanya jutaan?" → Index. Itulah M06.
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Generik itu berarti "skema yang bekerja, bukan kode"
 `createRecord` tidak tahu apa itu "habits" atau "posts" — ia hanya membaca
@@ -123,7 +123,7 @@ filter dari M04, CRUD hanyalah "lem" yang merangkainya. Arsitektur yang
 baik membuat fitur baru menjadi KOMPOSISI dari yang sudah ada, bukan
 tumpukan kode baru. Ini tanda desain M03/M04 sudah benar.
 
-### 🎉 FASE SQL DATABASE INTI SELESAI!
+### FASE SQL DATABASE INTI SELESAI!
 Dengan M05, BaseForge sekarang bisa:
 - definisikan collection (M03)
 - buat/baca/ubah/hapus record (M05)
@@ -136,4 +136,4 @@ Inilah inti PocketBase — dan kita membangunnya dari nol.
 - "Query `streak > 5` lambat saat data jutaan" → M06: index
 - "Bagaimana kalau crash di tengah?" → M07: transaksi & WAL mendalam
 
-## ✅ Status: SELESAI (10/10 test M05, 51/51 total) — 2026-09-11
+## Status: SELESAI (10/10 test M05, 51/51 total) — 2026-09-11

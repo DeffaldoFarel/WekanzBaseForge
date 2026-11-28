@@ -2,7 +2,7 @@
 
 > **Konsep yang dipelajari:** penyimpanan data dari nol, memori vs disk, persistensi, dan kenapa database harus ada.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Membangun **key-value store** — bentuk database paling primitif — dari nol, TANPA SQLite, TANPA library database apa pun. Hanya:
 - `Map` di memori
@@ -10,7 +10,7 @@ Membangun **key-value store** — bentuk database paling primitif — dari nol, 
 
 Tujuannya BUKAN membuat database yang bagus. Tujuannya adalah **merasakan sendiri masalah-masalah yang oleh database sungguhan diselesaikan** — supaya setiap fitur SQLite di M02-M07 terasa seperti jawaban, bukan teori.
 
-## 🧠 Apa itu KV Store?
+## Apa itu KV Store?
 
 Database paling sederhana: **kunci → nilai**. Titik.
 
@@ -28,7 +28,7 @@ Database paling sederhana: **kunci → nilai**. Titik.
 
 Redis, LevelDB, dan RocksDB adalah KV store sungguhan (sangat cepat karena sederhana). Bahkan SQLite punya mode KV di dalamnya.
 
-## 📐 API yang Dibangun
+## API yang Dibangun
 
 ```typescript
 const kv = new KVStore('./data/kv.json');
@@ -41,7 +41,7 @@ await kv.keys('habits:');         // → semua key yang diawali 'habits:'
 await kv.count();                 // → jumlah key
 ```
 
-## 🔬 Eksperimen Wajib (bagian terpenting!)
+## Eksperimen Wajib (bagian terpenting!)
 
 Setelah KV store-nya jalan, kita akan SENGAJA memicu 4 masalah dan merasakannya:
 
@@ -68,7 +68,7 @@ Setelah KV store-nya jalan, kita akan SENGAJA memicu 4 masalah dan merasakannya:
 2. Cari semua yang mengandung 'streak > 5'
 3. **Pertanyaan:** bisakah tanpa membaca SEMUA value satu per satu?
 
-## 📁 File yang Dibangun
+## File yang Dibangun
 
 ```
 server/src/lab/           ← folder eksperimen (bukan core!)
@@ -79,7 +79,7 @@ docs/learnings/
 └── M01-kv-store.md       ← jurnal ini
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] `set/get/delete/keys/count` bekerja
 - [ ] Data persist ke file JSON
@@ -87,11 +87,11 @@ docs/learnings/
 - [ ] Test lulus (`npm test`)
 - [ ] Jurnal diisi: "masalah apa yang kualami?"
 
-## 🌉 Jembatan ke M02
+## Jembatan ke M02
 
 Setelah M01, kamu akan punya daftar keluhan pribadi terhadap KV store buatanmu. M02 akan menunjukkan bagaimana SQLite menyelesaikan SETIAP keluhan itu — dan kamu akan menghargainya dengan cara yang tidak mungkin didapat dari membaca dokumentasi.
 
-## 📝 Hasil Eksperimen & Aha! Moments
+## Hasil Eksperimen & Aha! Moments
 
 ### Hasil eksperimen (angka nyata, 11 Sep 2026)
 
@@ -134,6 +134,6 @@ Keluhan pribadiku terhadap KV store buatan ini:
 4. Semua data harus muat di RAM → **SQLite: data di disk, cache seperlunya**
 5. Tidak ada struktur data (semua bebas) → **SQLite: schema + tipe (M03)**
 
-Setiap keluhan = satu fitur SQLite. Sekarang kita siap menghargainya. 😊
+Setiap keluhan = satu fitur SQLite. Sekarang kita siap menghargainya.
 
-## ✅ Status: SELESAI (8/8 test lulus, 4 eksperimen terdokumentasi) — 2026-09-11
+## Status: SELESAI (8/8 test lulus, 4 eksperimen terdokumentasi) — 2026-09-11

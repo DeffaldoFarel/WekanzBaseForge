@@ -2,7 +2,7 @@
 
 > **Konsep:** SQL aggregation (COUNT, SUM, AVG, MIN, MAX), GROUP BY, dan mengubah bentuk hasil query untuk statistik.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 CRUD menjawab "ambil data X". Tapi produksi sering butuh pertanyaan analitik:
 
@@ -17,7 +17,7 @@ Ini bukan tentang mengambil record — melainkan MENGHITUNG dari banyak record.
 Mengambil semua record lalu menghitung di JavaScript itu lambat dan boros memori
 (ingat N+1 & full scan!). Database bisa menghitungnya jauh lebih efisien.
 
-## 🧠 Fungsi Agregat SQL
+## Fungsi Agregat SQL
 
 | Fungsi | Arti | Contoh |
 |--------|------|--------|
@@ -27,7 +27,7 @@ Mengambil semua record lalu menghitung di JavaScript itu lambat dan boros memori
 | `MIN(col)` | terkecil | streak terendah |
 | `MAX(col)` | terbesar | streak tertinggi |
 
-## 🧠 GROUP BY — agregat per kelompok
+## GROUP BY — agregat per kelompok
 
 ```sql
 -- Bukan hanya "berapa total", tapi "berapa total PER user"
@@ -44,7 +44,7 @@ GROUP BY user;
 GROUP BY mengelompokkan baris berdasarkan nilai kolom, lalu agregat
 dihitung PER kelompok.
 
-## 📐 API yang Dibangun
+## API yang Dibangun
 
 ```typescript
 // Agregat sederhana (tanpa grouping)
@@ -62,14 +62,14 @@ aggregate(db, 'habits', {
 });
 ```
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 core/aggregates.ts    → fungsi aggregate() + buildAggregateSql
 tests/d7-aggregates.test.ts → bukti count/sum/avg/min/max + groupBy
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] count menghitung jumlah record
 - [ ] sum/avg/min/max pada field number
@@ -79,7 +79,7 @@ tests/d7-aggregates.test.ts → bukti count/sum/avg/min/max + groupBy
 - [ ] Field yang tidak ada → ditolak (seperti M04)
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — "Ambil semua lalu hitung" adalah anti-pola yang umum
 Cara naif menjawab "berapa rata-rata streak?": ambil SEMUA habits ke
@@ -101,7 +101,7 @@ Karena filter kita sudah jadi compiler (M04), `aggregate` tinggal memakai
 dengan filter 'streak > 5'` bekerja langsung. Ini bukti arsitektur yang
 baik: komponen yang reusable melipatgandakan nilainya.
 
-### 🎉🎉 D7 SELESAI — FASE DEEPENING DATABASE TUNTAS SEPENUHNYA!
+### D7 SELESAI — FASE DEEPENING DATABASE TUNTAS SEPENUHNYA!
 
 Dengan aggregates, SQL Database BaseForge kini bisa menjawab pertanyaan
 analitik, bukan hanya CRUD. Fase deepening (D1-D7) selesai:
@@ -116,4 +116,4 @@ analitik, bukan hanya CRUD. Fase deepening (D1-D7) selesai:
 
 **SQL Database BaseForge kini PRODUCTION-GRADE.**
 
-## ✅ Status: SELESAI (9/9 test D7, 110/110 total) — 2026-09-11
+## Status: SELESAI (9/9 test D7, 110/110 total) — 2026-09-11

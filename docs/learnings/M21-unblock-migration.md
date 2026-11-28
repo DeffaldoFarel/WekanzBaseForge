@@ -86,8 +86,8 @@ protes karena nilainya datang dari variabel, bukan objek literal — excess
 property check tidak berlaku.
 
 ```
-PUT  .../collections/:name  { rules: {...} }  → HTTP 200 ✅
-GET  .../collections/:name                    → rules: null ❌
+PUT  .../collections/:name  { rules: {...} }  → HTTP 200 [OK]
+GET  .../collections/:name                    → rules: null [X]
 ```
 
 Rules hanya tersimpan bila di-set saat `POST` create. Untuk Wekanz Dashboard
@@ -155,7 +155,7 @@ dan `rebuildCollection`, dengan pesan yang menyebut nama yang bentrok →
 ```
 Skema asli Wekanz Dashboard, tanpa satu pun rename:
   M20:  2/21 collection  (48% atribut ditolak)
-  M21: 21/21 collection, 159 atribut          ✅
+  M21: 21/21 collection, 159 atribut          [OK]
 
 Query produksi dengan nama camelCase asli:
   equal(userId)        414 item      equal(type,'buy')   199 item
@@ -165,8 +165,8 @@ Query produksi dengan nama camelCase asli:
   → 8/8 HTTP 200, 8/8 mengembalikan data
 
 Agregasi:
-  SUM(idr) REST = -46.622.197  vs seed -46.622.197   ✅ identik
-  GROUP BY investmentId → 101 grup, cocok 101/101    ✅
+  SUM(idr) REST = -46.622.197  vs seed -46.622.197   [OK] identik
+  GROUP BY investmentId → 101 grup, cocok 101/101    [OK]
 
 Keamanan (tidak melonggar):
   'user Id' 'user-Id' 'user;drop' "user'x" '1abc' 'user.id' 'user"q' → 7/7 ditolak 400
@@ -184,7 +184,7 @@ tsc --noEmit: 0 error
 tidak bisa diubah setelah collection dibuat". Faktanya:
 
 ```
-PATCH /api/admin/projects/:pid/collections/:name/rules  → 200 dan TERSIMPAN ✅
+PATCH /api/admin/projects/:pid/collections/:name/rules  → 200 dan TERSIMPAN [OK]
 ```
 
 Endpoint itu sudah ada sejak M11, lengkap dengan validasi dan merge, dan

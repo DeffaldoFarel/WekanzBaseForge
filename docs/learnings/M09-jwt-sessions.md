@@ -2,7 +2,7 @@
 
 > **Konsep:** JWT (JSON Web Token), access token vs refresh token, token persistence, dan beda stateful vs stateless session.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Sampai sekarang, token login kita disimpan di **Map di memori** (M00):
 ```typescript
@@ -12,7 +12,7 @@ const sessions = new Map(); // ← hilang saat server restart!
 Konsekuensi nyata: server restart → SEMUA user ditendang ke halaman login.
 Untuk produksi, ini tidak bisa diterima.
 
-## 🧠 Dua Pendekatan Session
+## Dua Pendekatan Session
 
 ### Pendekatan 1: Stateful (M00 — yang lama)
 ```
@@ -35,7 +35,7 @@ Request → server VERIFIKASI tanda tangan → valid?
 − Sulit dibatalkan sebelum expired (jawabannya: umur pendek + refresh token!)
 ```
 
-## 🔐 Anatomi JWT
+## Anatomi JWT
 
 ```
 eyJhbGciOiJIUzI1NiJ9 . eyJzdWIiOiJ1MSIsImV4cCI6MTczfQ . SflKxwRJSMeKKF2QT4f...
@@ -56,11 +56,11 @@ SIGNATURE = HMAC-SHA256(header + "." + payload, SECRET_KEY)
   → mengubah payload = signature tidak cocok = ditolak
 ```
 
-**⚠️ Penting: JWT TIDAK dienkripsi!** Jangan pernah menaruh data rahasia
+**Penting: JWT TIDAK dienkripsi.** Jangan pernah menaruh data rahasia
 di payload. JWT menjamin INTEGRITAS (tidak bisa dimodifikasi), bukan
 kerahasiaan.
 
-## 💡 Access Token + Refresh Token (pola industri)
+## Access Token + Refresh Token (pola industri)
 
 ```
 ACCESS TOKEN  : umur PENDEK (15 menit) — dikirim di setiap request
@@ -76,7 +76,7 @@ Alur:
 **Kenapa access pendek?** Kalau token dicuri, pencuri hanya memilikinya
 15 menit. Refresh token disimpan lebih aman (server bisa melacaknya).
 
-## 📐 Yang Dibangun
+## Yang Dibangun
 
 ```
 server/src/auth/jwt.ts:
@@ -95,7 +95,7 @@ Integrasi M00: token admin tetap in-memory (admin = platform level),
 JWT untuk END USERS (per project).
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] signToken menghasilkan JWT 3 bagian dengan signature valid
 - [ ] verifyToken menerima token sah, menolak yang dimodifikasi
@@ -106,7 +106,7 @@ JWT untuk END USERS (per project).
 - [ ] Token salah format/tamper → ditolak
 - [ ] Test lulus + jurnal
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — JWT bukan enkripsi, dan itu membingungkan banyak orang
 Payload JWT bisa dibaca SIAPA SAJA (cukup decode base64). Yang membuatnya
@@ -140,4 +140,4 @@ Bug test: lupa init tabel users di test persistence. Error-nya jelas
 ("no such table") dan cepat ketemu. Pelajaran DX: error database yang
 jujur tentang masalahnya lebih berharga daripada error samar.
 
-## ✅ Status: SELESAI (13/13 test M09, 153/153 total) — 2026-09-12
+## Status: SELESAI (13/13 test M09, 153/153 total) — 2026-09-12

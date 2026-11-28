@@ -1,8 +1,8 @@
-# M05u 🖥️ — Dashboard: Schema Builder + Data Browser
+# M05u — Dashboard: Schema Builder + Data Browser
 
 > **Konsep yang dipelajari:** menghubungkan engine database (M03-M05) ke API REST, lalu ke UI visual. Saat "papan pengumuman" menjadi "alat kerja".
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Membangun antarmuka visual untuk SQL Database yang sudah kita bangun — seperti PocketBase Admin UI:
 
@@ -11,7 +11,7 @@ Membangun antarmuka visual untuk SQL Database yang sudah kita bangun — seperti
 
 Ini adalah momen di mana BaseForge berhenti terasa seperti "latihan" dan mulai terasa seperti **produk**.
 
-## 🧠 Arsitektur Alurnya
+## Arsitektur Alurnya
 
 ```
 ┌──────────────┐   HTTP    ┌──────────────┐   panggil   ┌─────────────────┐
@@ -27,7 +27,7 @@ Ini adalah momen di mana BaseForge berhenti terasa seperti "latihan" dan mulai t
 
 **Prinsip kunci (dari M00):** Dashboard hanyalah CLIENT dari Admin API. Apapun yang bisa dilakukan UI, bisa juga via API langsung.
 
-## 📐 API Baru yang Dibangun (Admin API)
+## API Baru yang Dibangun (Admin API)
 
 Semua butuh admin token (M00), dan beroperasi pada project tertentu:
 
@@ -47,16 +47,16 @@ DELETE /api/admin/projects/:pid/collections/:name/records/:id
 
 **Tantangan teknis:** server harus membuka database project yang benar (per `:pid`) dan meng-cache koneksinya (jangan buka-tutup setiap request). Ini pelajaran connection management!
 
-## 🖥️ UI yang Dibangun (Dashboard)
+## UI yang Dibangun (Dashboard)
 
 ### Halaman 1: Daftar Collections (`/projects/[id]/database`)
 ```
 ┌─────────────────────────────────────────────────┐
 │  Database — wekanz                    [+ New]   │
 ├─────────────────────────────────────────────────┤
-│  📦 habits          3 fields    12 records      │
-│  📦 users           2 fields    2 records       │
-│  📦 posts           3 fields    5 records       │
+│   habits          3 fields    12 records      │
+│   users           2 fields    2 records       │
+│   posts           3 fields    5 records       │
 └─────────────────────────────────────────────────┘
 ```
 
@@ -67,9 +67,9 @@ DELETE /api/admin/projects/:pid/collections/:name/records/:id
 ├─────────────────────────────────────────────────┤
 │  Field    Type     Required                     │
 │  ─────    ────     ────────                     │
-│  title    text     ✓                            │
-│  streak   number   ✗                            │
-│  user     relation ✗   → users                  │
+│  title    text     [OK]                            │
+│  streak   number   [X]                            │
+│  user     relation [X]   → users                  │
 └─────────────────────────────────────────────────┘
 ```
 
@@ -89,7 +89,7 @@ DELETE /api/admin/projects/:pid/collections/:name/records/:id
 └─────────────────────────────────────────────────┘
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Admin API collections CRUD bekerja (test curl)
 - [ ] Admin API records CRUD + filter bekerja (test curl)
@@ -101,18 +101,18 @@ DELETE /api/admin/projects/:pid/collections/:name/records/:id
 - [ ] UI: filter bekerja dari textbox
 - [ ] Test API lulus + UI diverifikasi di browser
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Yang diverifikasi bekerja end-to-end (11 Sep 2026)
 
-✅ Admin API: collections CRUD + records CRUD + filter (test curl)
-✅ Koneksi DB project di-cache (projectDbManager)
-✅ UI: daftar collections dengan recordCount
-✅ UI: buat collection lewat modal form (schema builder)
-✅ UI: data browser — tabel records dengan kolom dinamis
-✅ UI: bool ter-deserialize (true/false, bukan 1/0)
-✅ UI: filter `streak > 5` lewat textbox → hanya 2/3 records tampil
-✅ UI: pagination, tambah/edit/hapus record lewat modal
+- Admin API: collections CRUD + records CRUD + filter (test curl)
+- Koneksi DB project di-cache (projectDbManager)
+- UI: daftar collections dengan recordCount
+- UI: buat collection lewat modal form (schema builder)
+- UI: data browser — tabel records dengan kolom dinamis
+- UI: bool ter-deserialize (true/false, bukan 1/0)
+- UI: filter `streak > 5` lewat textbox → hanya 2/3 records tampil
+- UI: pagination, tambah/edit/hapus record lewat modal
 
 ### Aha! #1 — Setiap lapisan yang kita bangun terhubung jadi satu
 Momen paling memuaskan: mengetik `streak > 5` di textbox lalu tabel
@@ -141,8 +141,8 @@ terasa seperti PocketBase sungguhan. Pelajaran: nilai sebuah sistem
 baru terasa lengkap saat semua lapisannya terhubung menjadi pengalaman
 yang utuh.
 
-### 🎉 BaseForge sekarang punya: Platform + Database + Admin UI!
+### BaseForge sekarang punya: Platform + Database + Admin UI!
 Persis seperti PocketBase: install → buka admin → buat collection →
 kelola data. Dan semuanya kita bangun dari nol dengan pemahaman penuh.
 
-## ✅ Status: SELESAI (API 100% bekerja, UI diverifikasi di browser) — 2026-09-11
+## Status: SELESAI (API 100% bekerja, UI diverifikasi di browser) — 2026-09-11

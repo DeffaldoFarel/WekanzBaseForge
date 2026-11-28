@@ -2,13 +2,13 @@
 
 > **Konsep:** multipart/form-data parsing dari nol, field type `file`, penyimpanan di disk, dan serving file dengan content-type yang aman.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Sampai M13, semua data adalah teks/angka. Aplikasi nyata butuh **file**:
 foto profil, lampiran PDF, gambar produk. PocketBase menyelesaikannya
 dengan field type `file` + endpoint serving `/api/files/...`.
 
-## 🧠 Bagaimana File Masuk ke Server?
+## Bagaimana File Masuk ke Server?
 
 1. Browser kirim form `multipart/form-data`: body dibagi per "bagian"
    (boundary = pemisah), tiap bagian punya header (nama field, filename)
@@ -20,7 +20,7 @@ dengan field type `file` + endpoint serving `/api/files/...`.
 4. Serving: GET /api/files/:pid/:collection/:record/:filename → baca
    dari disk, kirim dengan Content-Type yang benar.
 
-## 🔒 Keamanan File (penting!)
+## Keamanan File (penting!)
 
 - **Path traversal**: filename dibersihkan (`..`, `/`, `\` ditolak) —
   attacker tidak bisa `filename=../../../etc/passwd`.
@@ -31,7 +31,7 @@ dengan field type `file` + endpoint serving `/api/files/...`.
 - **Isolasi project**: file hidup di folder project — project A tidak
   bisa menyentuh file project B.
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 core/multipart.ts     → parser multipart dari nol (Buffer-based)
@@ -42,7 +42,7 @@ core/records.ts       → handle file: simpan file saat create/update,
 api/storageRoutes.ts  → GET /api/files/:pid/:collection/:rid/:filename
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Parser multipart (boundary, teks & file, multi-file)
 - [ ] Field type file + maxSelect + maxSize + validasi
@@ -51,7 +51,7 @@ api/storageRoutes.ts  → GET /api/files/:pid/:collection/:rid/:filename
 - [ ] Replace file saat update, hapus file saat record dihapus
 - [ ] Test lulus + jurnal
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Multipart harus di-parse dari BUFFER, bukan string
 File = bytes binary (PNG mulai 0x89 0x50...). Mengubah body ke utf-8
@@ -86,4 +86,4 @@ API layer SETELAH COMMIT sukses. Trade-off yang sadar: crash di
 tengah bisa meninggalkan file orphan (bisa dibersihkan manual), tapi
 TIDAK PERNAH file hilang padahal record masih ada.
 
-## ✅ Status: SELESAI — 10/10 test M14, 188/188 total; E2E via HTTP nyata: upload multipart → serve → bytes identik; traversal 404; record lain 404; .xyz = octet-stream — 2026-09-12
+## Status: SELESAI — 10/10 test M14, 188/188 total; E2E via HTTP nyata: upload multipart → serve → bytes identik; traversal 404; record lain 404; .xyz = octet-stream — 2026-09-12

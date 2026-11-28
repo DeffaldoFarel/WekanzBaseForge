@@ -2,7 +2,7 @@
 
 > **Konsep:** rules per collection (list/view/create/update/delete), evaluasi `@request.auth.*`, dan rekomposisi query parser M04 untuk keamanan.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Sampai sekarang, siapa pun yang punya akses API bisa membaca SEMUA data.
 Untuk produksi (multi-user), kebutuhannya:
@@ -15,7 +15,7 @@ Untuk produksi (multi-user), kebutuhannya:
 
 Inilah API rules — kebijakan keamanan per collection, per operasi.
 
-## 🧠 Semantik PocketBase (yang kita tiru)
+## Semantik PocketBase (yang kita tiru)
 
 Setiap collection punya 5 rules:
 
@@ -31,11 +31,11 @@ Setiap collection punya 5 rules:
 
 | Nilai | Arti |
 |-------|------|
-| `null` | 🔒 Hanya admin |
-| `""` (kosong) | 🌐 Publik (siapa pun, bahkan tanpa login) |
-| `"rule string"` | 🧮 Evaluasi rule — hanya record yang cocok |
+| `null` | Hanya admin |
+| `""` (kosong) | Publik (siapa pun, bahkan tanpa login) |
+| `"rule string"` | Evaluasi rule — hanya record yang cocok |
 
-## 💡 Kejeniusan Arsitektur: Rules = Query Parser M04!
+## Kejeniusan Arsitektur: Rules = Query Parser M04!
 
 Rule ditulis dengan bahasa filter yang SAMA dengan M04:
 
@@ -51,7 +51,7 @@ nilai di-bind sebagai parameter (anti SQL injection otomatis, warisan M04!).
 Kalau rule merujuk @request tapi user belum login → `1 = 0` (tidak ada
 baris yang cocok — default aman).
 
-## 📐 Semantik Evaluasi per Operasi
+## Semantik Evaluasi per Operasi
 
 | Operasi | Cara evaluasi |
 |---------|---------------|
@@ -61,7 +61,7 @@ baris yang cocok — default aman).
 | delete | record EXISTING harus lolos rule sebelum dihapus |
 | create | rule dievaluasi terhadap DATA yang dikirim (JS evaluator) |
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 query/lexer.ts    → token AT_IDENT (@request.auth.id)
@@ -72,7 +72,7 @@ core/schema.ts    → rules di definisi & meta
 core/records.ts   → RuleContext + enforcement di CRUD + ForbiddenError
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Rules tersimpan di meta collection
 - [ ] list: rule memfilter rows; null → kosong untuk user biasa
@@ -84,7 +84,7 @@ core/records.ts   → RuleContext + enforcement di CRUD + ForbiddenError
 - [ ] @request.auth.id/email/verified ter-resolve
 - [ ] Test lulus + jurnal
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Rules adalah filter biasa (rekomposisi M04!)
 Tidak ada evaluator baru untuk rules SQL — `listRule` HANYA filter M04
@@ -116,4 +116,4 @@ menular ke fungsi internal yang dipakai mesin sendiri.
 SATU parameter opsional mengelola tiga tingkat akses tanpa middleware
 baru — hanya dengan semantik yang disiplin.
 
-## ✅ Status: SELESAI (12/12 test M11, 178/178 total) — 2026-09-12
+## Status: SELESAI (12/12 test M11, 178/178 total) — 2026-09-12

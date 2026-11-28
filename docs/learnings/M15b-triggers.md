@@ -2,7 +2,7 @@
 
 > **Konsep:** function dengan `triggers: [{ collection, actions }]` berjalan otomatis saat create/update/delete terjadi — `onRecordCreate` ala Firebase, data-driven.
 
-## 🧠 Kontrak Konteks Trigger
+## Kontrak Konteks Trigger
 
 ```js
 // di dalam sandbox, req berisi:
@@ -15,7 +15,7 @@
 // return value diabaikan; console.log → server log
 ```
 
-## 🛡️ Keputusan Desain Penting
+## Keputusan Desain Penting
 
 1. **Trigger error ≠ gagal CRUD.** Data sudah tersimpan; error trigger
    dicatat di log server. Operasi user tidak jadi sandera kode user.
@@ -31,7 +31,7 @@
 5. **Urutan reaksi:** DB commit → realtime publish → triggers → file
    cleanup. Data konsisten dulu, reaksi kemudian.
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 core/functionsStore.ts  → kolom triggers (JSON), validasi collection+action
@@ -41,7 +41,7 @@ api/functionRoutes.ts   → CRUD menerima + validasi triggers (collection harus 
 api/publicRoutes.ts     → fireTriggersSafe setelah create/update/delete
 ```
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Trigger = CRUD + sandbox, bukan sistem baru
 Engine eksekusi yang sama (runFunctionCode) — timeout, console capture,
@@ -58,4 +58,4 @@ Snapshot `oldRecord` di PATCH handler dibuat untuk cleanup file lama
 (M14). Trigger update tinggal memakainya — `req.previous.status + ' → '
 + req.record.status`. Kerja kemarin membayar hari ini.
 
-## ✅ Status: SELESAI — 9/9 test trigger, 229/229 total — 2026-09-12
+## Status: SELESAI — 9/9 test trigger, 229/229 total — 2026-09-12

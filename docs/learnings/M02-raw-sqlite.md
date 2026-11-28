@@ -2,13 +2,13 @@
 
 > **Konsep yang dipelajari:** SQL mentah, prepared statements, tipe data, transaksi dasar — dan membuktikan dengan ANGKA kenapa SQLite 50-100x lebih cepat dari KV store buatan kita.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Menyentuh SQLite secara langsung (tanpa abstraksi), melakukan operasi yang sama dengan M01, lalu **membandingkan performanya head-to-head** dengan KV store buatan sendiri.
 
 Ini milestone "OH PANTES" — saat teori "database itu cepat" berubah menjadi angka yang kamu ukur sendiri.
 
-## 🧠 Konsep Kunci
+## Konsep Kunci
 
 ### 1. Dari "semua bebas" ke "ada struktur"
 
@@ -32,11 +32,11 @@ ketahuan SEGERA, bukan saat production.
 ### 2. Prepared statements — dua manfaat sekaligus
 
 ```typescript
-// ❌ RENTAN SQL INJECTION (jangan pernah!):
+// [X] RENTAN SQL INJECTION (jangan pernah!):
 db.exec(`SELECT * FROM habits WHERE title = '${userInput}'`);
 //    userInput = "'; DROP TABLE habits; --"  → bencana
 
-// ✅ AMAN (parameter binding):
+// [OK] AMAN (parameter binding):
 const stmt = db.prepare('SELECT * FROM habits WHERE title = ?');
 stmt.get(userInput);  // nilai diperlakukan sebagai DATA, bukan SQL
 ```
@@ -61,7 +61,7 @@ Inilah rahasia kenapa E2 di M01 lambat (1321ms): setiap `set()` kita
 melakukan commit terpisah. Transaksi mengelompokkan banyak perubahan
 menjadi satu penulisan disk.
 
-## 🔬 Eksperimen Head-to-Head
+## Eksperimen Head-to-Head
 
 Kita ulangi eksperimen M01 dengan SQLite dan bandingkan:
 
@@ -72,7 +72,7 @@ Kita ulangi eksperimen M01 dengan SQLite dan bandingkan:
 | Cari streak > 5 dari 5000 | full scan semuanya | ??? |
 | File corrupt | total gagal | ??? (spoiler: SQLite jauh lebih tangguh) |
 
-## 📁 File yang Dibangun
+## File yang Dibangun
 
 ```
 server/src/lab/
@@ -85,7 +85,7 @@ docs/learnings/
 └── M02-raw-sqlite.md   ← jurnal ini
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Tabel `habits` dibuat dengan SQL mentah
 - [ ] CRUD dengan prepared statements
@@ -94,7 +94,7 @@ docs/learnings/
 - [ ] Benchmark head-to-head M01 vs M02 terdokumentasi
 - [ ] Test lulus + jurnal diisi
 
-## 🌉 Jembatan ke M03
+## Jembatan ke M03
 
 Di M02 ini kita menulis `CREATE TABLE habits (...)` dengan tangan — kolom
 per kolom, hardcode. Tapi PocketBase tidak menulis SQL untuk setiap
@@ -102,7 +102,7 @@ collection! Bagaimana caranya dia membuat tabel untuk collection APAPUN
 yang didefinisikan user lewat UI? Jawabannya: **meta-tables** — skema yang
 disimpan sebagai data. Itulah M03, jantung PocketBase.
 
-## 📝 Hasil Benchmark & Aha! Moments
+## Hasil Benchmark & Aha! Moments
 
 ### Hasil benchmark (angka nyata, 11 Sep 2026)
 
@@ -150,4 +150,4 @@ Jawabannya adalah inti PocketBase: **skema itu disimpan SEBAGAI DATA**
 (tabel `_collections`), dan SQL di-GENERATE dari data itu. Meta-tables.
 Database yang mendeskripsikan dirinya sendiri. Itulah M03.
 
-## ✅ Status: SELESAI (15/15 test lulus, 3 benchmark terdokumentasi) — 2026-09-11
+## Status: SELESAI (15/15 test lulus, 3 benchmark terdokumentasi) — 2026-09-11

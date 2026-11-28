@@ -2,12 +2,12 @@
 
 > **Konsep:** schema evolution, data migration, dan pola "rebuild" untuk mengubah/menghapus kolom yang tidak bisa dilakukan SQLite secara langsung.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Di M03 kita menemukan batasan keras SQLite:
 ```sql
-ALTER TABLE habits DROP COLUMN streak;     -- ❌ SQLite tidak bisa (versi lama)
-ALTER TABLE habits ALTER streak TO TEXT;   -- ❌ tidak bisa ubah tipe
+ALTER TABLE habits DROP COLUMN streak;     -- [X] SQLite tidak bisa (versi lama)
+ALTER TABLE habits ALTER streak TO TEXT;   -- [X] tidak bisa ubah tipe
 ```
 
 Tapi di produksi, kebutuhan ini PASTI muncul:
@@ -17,7 +17,7 @@ Tapi di produksi, kebutuhan ini PASTI muncul:
 
 Bagaimana mengubah skema TANPA kehilangan data yang sudah ada?
 
-## 💡 Solusi: Pola "Rebuild" (cara SQLite resmi & PocketBase)
+## Solusi: Pola "Rebuild" (cara SQLite resmi & PocketBase)
 
 Alih-alih mengubah tabel yang ada, kita **membangun tabel baru yang benar, memindahkan data, lalu menukar**:
 
@@ -36,7 +36,7 @@ LANGKAH (semua dalam SATU transaksi — M07!):
 Kalau ada yang gagal di tengah → ROLLBACK → tabel lama utuh, tidak ada
 data yang hilang. Inilah kenapa transaksi (M07) sangat penting.
 
-## 🧠 Tiga Skenario Perubahan
+## Tiga Skenario Perubahan
 
 ### Skenario A: Hapus kolom
 ```
@@ -62,14 +62,14 @@ Copy: INSERT INTO new SELECT id, title, 'general' FROM old
       (kolom baru diisi default untuk data lama)
 ```
 
-## ⚠️ Tantangan Khusus
+## Tantangan Khusus
 
 1. **Index harus dibuat ulang** — DROP TABLE menghapus index-nya juga
 2. **Foreign key / relasi** — collection lain yang menunjuk ke sini tidak terpengaruh (id tetap sama), tapi harus hati-hati
 3. **Semua dalam transaksi** — crash di tengah tidak boleh meninggalkan keadaan aneh
 4. **Kolom yang cocok** — hanya copy kolom yang ada di KEDUA skema (lama & baru)
 
-## 📐 API
+## API
 
 ```typescript
 // Mengganti seluruh definisi fields (bisa hapus/ubah/tambah kolom)
@@ -82,14 +82,14 @@ rebuildCollection(db, 'habits', {
 });
 ```
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 schema.ts       → rebuildCollection() dengan pola rebuild + transaksi
 tests/d4-table-rebuild.test.ts → bukti ketiga skenario + data selamat
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Hapus kolom → kolom hilang, data kolom lain selamat
 - [ ] Ubah tipe kolom → nilai dikonversi
@@ -99,7 +99,7 @@ tests/d4-table-rebuild.test.ts → bukti ketiga skenario + data selamat
 - [ ] _collections ter-update
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Mengubah skema itu operasi yang lebih berbahaya dari kelihatannya
 Sepintas "ubah tipe kolom" terdengar sepele. Tapi SQLite tidak bisa — jadi
@@ -130,9 +130,9 @@ lupa: query tiba-tiba lambat tanpa sebab jelas, dan unique constraint
 berhenti menegakkan. D4 test membuktikan unique tetap bekerja setelah
 rebuild.
 
-### 🎉 D4 SELESAI — skema bisa berevolusi dengan aman
+### D4 SELESAI — skema bisa berevolusi dengan aman
 Batasan "SQLite tidak bisa ubah kolom" yang kita temui di M03 sekarang
 terpecahkan. Skema BaseForge bisa tumbuh mengikuti kebutuhan tanpa
 kehilangan data — syarat mutlak produksi jangka panjang.
 
-## ✅ Status: SELESAI (5/5 test D4, 91/91 total) — 2026-09-11
+## Status: SELESAI (5/5 test D4, 91/91 total) — 2026-09-11

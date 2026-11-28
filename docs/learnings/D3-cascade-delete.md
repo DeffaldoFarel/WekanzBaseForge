@@ -2,7 +2,7 @@
 
 > **Konsep:** referential integrity, orphan records, dan 3 strategi delete: cascade, setNull, restrict.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 ```typescript
 // Ada user dan habits yang menunjuk ke user itu:
@@ -18,7 +18,7 @@ Tanpa aturan, habits tetap ada tapi `user: 'u1'` menunjuk ke record yang
 **sudah tidak ada** — inilah "orphan record" (data yatim). Data yatim adalah
 sumber bug tersembunyi: expand gagal, laporan salah, join rusak.
 
-## 🧠 Tiga Strategi (seperti SQL foreign keys)
+## Tiga Strategi (seperti SQL foreign keys)
 
 | Strategi | Perilaku saat induk dihapus | Kapan dipakai |
 |----------|------------------------------|---------------|
@@ -34,7 +34,7 @@ setNull  → habits h1,h2 tetap ada, tapi user = null
 restrict → ERROR: "tidak bisa hapus, masih ada 2 habits yang merujuk"
 ```
 
-## 📐 Desain
+## Desain
 
 ### 1. Tambah `cascadeDelete` di options relation
 ```typescript
@@ -69,7 +69,7 @@ Cek restrict dulu SEBELUM menghapus apapun — kalau ada yang melarang,
 tidak boleh ada perubahan sama sekali (semua atau tidak sama sekali).
 Bungkus dalam transaksi (M07!).
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 fieldTypes.ts   → cascadeDelete di options + validasi nilainya
@@ -77,7 +77,7 @@ records.ts      → deleteRecord dengan logika cascade/setNull/restrict
 tests/d3-cascade-delete.test.ts → bukti ketiga strategi + multi-relation
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] cascade: hapus induk → anak ikut terhapus
 - [ ] setNull: hapus induk → field relasi anak jadi null (default)
@@ -87,7 +87,7 @@ tests/d3-cascade-delete.test.ts → bukti ketiga strategi + multi-relation
 - [ ] Semua dalam satu transaksi
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Relasi itu dua arah, dan arah baliknya yang berbahaya
 Selama ini kita melihat relasi dari sisi "record menunjuk ke mana"
@@ -115,9 +115,9 @@ Dengan membungkus SEMUANYA dalam SATU transaksi (M07): kalau ada restrict
 yang melarang, ROLLBACK mengembalikan keadaan — tidak ada perubahan
 sebagian. Atomicity menyelamatkan integritas data.
 
-### 🎉 D3 SELESAI — tidak ada lagi data yatim
+### D3 SELESAI — tidak ada lagi data yatim
 Referential integrity terjaga: hapus induk tidak akan meninggalkan
 record yang menunjuk ke "ketiadaan". Ini syarat penting data produksi
 yang bersih dan bisa dipercaya.
 
-## ✅ Status: SELESAI (6/6 test D3, 86/86 total) — 2026-09-11
+## Status: SELESAI (6/6 test D3, 86/86 total) — 2026-09-11

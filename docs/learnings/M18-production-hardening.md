@@ -163,9 +163,9 @@ milik sendiri).
 
 ## Sukses Criteria (dari rencana)
 
-- ✅ Semua 279 test tetap hijau setelah tiap swap
-- ✅ Tidak ada route handler yang berubah logikanya (hanya `async`/`await`)
-- ✅ Single-gate terjaga: `runFunctionCode`, `signToken`/`verifyToken`,
+- Semua 279 test tetap hijau setelah tiap swap
+- Tidak ada route handler yang berubah logikanya (hanya `async`/`await`)
+- Single-gate terjaga: `runFunctionCode`, `signToken`/`verifyToken`,
   `multipartToRecordData` — API kontrak sama
 
 ## Dependensi Baru (server)

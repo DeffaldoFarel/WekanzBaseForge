@@ -2,14 +2,14 @@
 
 > **Konsep:** UI admin untuk mengelola end users (auth users) dan mengatur API rules per collection — fase Auth jadi "kelihatan".
 
-## 🎯 Tujuan
+## Tujuan
 
 Setelah M08-M11, mesin auth lengkap tapi hanya bisa dipakai via API.
 Dashboard perlu:
 1. **Halaman Auth** — daftar end users, tambah, reset password, hapus
 2. **Rules Editor** — atur 5 rules per collection langsung dari UI
 
-## 📐 Perubahan
+## Perubahan
 
 ```
 server/src/api/userAdminRoutes.ts → baru
@@ -22,14 +22,14 @@ dashboard/app/projects/[id]/auth/page.tsx → halaman Auth (user mgmt)
 dashboard/app/.../[collection]/page.tsx   → + Rules Editor card
 ```
 
-## 🔑 Desain UI
+## Desain UI
 
 - User management: tabel + inline reset password + delete dengan confirm
 - Rules editor: 5 input (List/View/Create/Update/Delete) dengan badge
-  status (🔒 Admin / 🌐 Publik / 🧮 Rule); ketik `null` untuk admin-only
+  status (Admin / Publik / Rule); ketik `null` untuk admin-only
 - Password tidak pernah ditampilkan — server tidak mengirim hash
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Integration test HTTP menangkap bug yang lolos unit test
 Test M11 semua lulus dengan ctx manual `{ auth: { id: 'usr_aaa' } }`.
@@ -49,4 +49,4 @@ Verifikasi: `JSON.stringify(listResponse)` tidak mengandung `password_hash`.
 Dengan `listAuthUsers` yang memetakan row → AuthUser (tanpa hash), hash
 TIDAK PERNAH bisa bocor — keamanan by construction, bukan by discipline.
 
-## ✅ Status: SELESAI — verifikasi end-to-end via HTTP nyata (register → login → create → list) — 2026-09-12
+## Status: SELESAI — verifikasi end-to-end via HTTP nyata (register → login → create → list) — 2026-09-12

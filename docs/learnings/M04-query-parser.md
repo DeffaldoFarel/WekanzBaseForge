@@ -2,7 +2,7 @@
 
 > **Konsep yang dipelajari:** lexer (tokenizer), parser, AST (Abstract Syntax Tree), dan kenapa SQL injection dicegah di DUA lapisan.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Membangun "compiler mini" yang menerjemahkan bahasa filter (seperti PocketBase):
 
@@ -24,12 +24,12 @@ OUTPUT: SQL:    (streak > ?) AND ((type = ?) OR (type = ?))
         PARAMS: [5, 'daily', 'weekly']
 ```
 
-## 🧠 Kenapa Tidak Pakai String Replace Saja?
+## Kenapa Tidak Pakai String Replace Saja?
 
 Pertanyaan jujur: kenapa tidak `filter.replace('&&', 'AND')` lalu selesai?
 
 ```typescript
-// ❌ NAIK — tampaknya bekerja:
+// [X] NAIK — tampaknya bekerja:
 const sql = filter.replace(/&&/g, ' AND ').replace(/\|\|/g, ' OR ');
 // Masalah: nilai user tetap mentah di SQL → SQL INJECTION!
 filter = "title = 'x' OR '1'='1' --"
@@ -40,7 +40,7 @@ Filter adalah **input dari user** → tidak pernah boleh dipercaya.
 Satu-satunya cara aman: PARSE dulu strukturnya, lalu bangun SQL dengan
 nilai yang SELALU lewat parameter binding.
 
-## 🧩 Tiga Tahap
+## Tiga Tahap
 
 ### Tahap 1: LEXER (tokenizer)
 Memecah string mentah menjadi "kata-kata" (token) yang bermakna.
@@ -93,7 +93,7 @@ Node 'AND' dengan anak [>, =]
 
 **Nilai TIDAK PERNAH masuk ke string SQL — hanya ke array params.**
 
-## 📐 Operator yang Didukung (subset PocketBase)
+## Operator yang Didukung (subset PocketBase)
 
 | Filter | SQL | Arti |
 |--------|-----|------|
@@ -109,13 +109,13 @@ Node 'AND' dengan anak [>, =]
 | `||` | `OR` | atau |
 | `(...)` | `(...)` | pengelompokan |
 
-## 🛡️ Pertahanan Keamanan (3 lapis!)
+## Pertahanan Keamanan (3 lapis!)
 
 1. **Nama field divalidasi** terhadap skema collection (hanya field yang ADA boleh dipakai)
 2. **Nilai lewat parameter binding** — tidak pernah masuk string SQL
 3. **Struktur di-parse** — input aneh gagal di parser, bukan di database
 
-## 📁 File yang Dibangun
+## File yang Dibangun
 
 ```
 server/src/core/query/
@@ -128,7 +128,7 @@ docs/learnings/
 └── M04-query-parser.md  ← jurnal ini
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Lexer memecah string jadi token dengan benar
 - [ ] Parser membangun AST dengan prioritas benar (kurung, &&, ||)
@@ -138,7 +138,7 @@ docs/learnings/
 - [ ] Operator lengkap bekerja (=, !=, >, >=, <, <=, ~, !~, &&, ||, kurung)
 - [ ] Test lulus + jurnal diisi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Compiler itu hanya 3 fungsi sederhana
 Selama ini "parser" terdengar seperti sihir tingkat tinggi. Ternyata
@@ -182,4 +182,4 @@ Tinggal satu: membungkusnya dalam API generik — `listRecords()` yang
 bekerja untuk SEMUA collection tanpa hardcode. Itulah M05, dan dengan
 itu fase SQL Database inti selesai!
 
-## ✅ Status: SELESAI (16/16 test M04 lulus, 41/41 total) — 2026-09-11
+## Status: SELESAI (16/16 test M04 lulus, 41/41 total) — 2026-09-11

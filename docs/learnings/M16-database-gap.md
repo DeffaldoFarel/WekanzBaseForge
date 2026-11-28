@@ -40,7 +40,7 @@ POST /api/admin/projects/:pid/collections/import
 - View di-export tanpa records (query dieksekusi ulang di tujuan)
 - Field asing di-skip saat import (skema menang, tidak crash)
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — View: query dijalankan SEKALI (create-time), bukan per-request
 Dry-run saat create: validasi SQL + ekstrak nama kolom hasil jadi fields
@@ -68,4 +68,4 @@ deleteCollection harus tahu type — kalau DROP TABLE ke view → error
 "use DROP VIEW". Type metadata yang ditambah untuk fitur (M16a) otomatis
 menyelamatkan fitur lain. Skema yang benar mencegah bug sebelum terjadi.
 
-## ✅ Status: SELESAI — M16a 7/7, M16b+M16c 14/14, total 263/263 — 2026-09-12
+## Status: SELESAI — M16a 7/7, M16b+M16c 14/14, total 263/263 — 2026-09-12

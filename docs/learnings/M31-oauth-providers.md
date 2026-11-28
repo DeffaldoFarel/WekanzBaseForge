@@ -53,13 +53,13 @@ informatif. Lebih jujur daripada fake implementation yang tidak bekerja.
 
 | Provider | authorizeUrl | tokenUrl | profileUrl | scope | email verified | Status |
 |---|---|---|---|---|---|---|
-| Google | accounts.google.com | oauth2.googleapis.com | userinfo (OIDC) | openid email profile | email_verified | ✅ Full |
-| GitHub | github.com | github.com | /user + /user/emails | read:user user:email | emails[].verified | ✅ Full |
-| Microsoft | login.microsoftonline.com | login.microsoftonline.com | graph /me | openid email profile User.Read | AD verified | ✅ Full |
-| Discord | discord.com | discord.com/api | /users/@me | identify email | verified | ✅ Full |
-| GitLab | gitlab.com | gitlab.com | /api/v4/user | read_user | confirmed_at | ✅ Full |
-| Facebook | facebook.com | graph.facebook.com | /me?fields= | email public_profile | default | ✅ Full |
-| Apple | appleid.apple.com | appleid.apple.com | id_token (JWT) | name email | — | ⏳ Stub (ES256) |
+| Google | accounts.google.com | oauth2.googleapis.com | userinfo (OIDC) | openid email profile | email_verified | Ya — Full |
+| GitHub | github.com | github.com | /user + /user/emails | read:user user:email | emails[].verified | Ya — Full |
+| Microsoft | login.microsoftonline.com | login.microsoftonline.com | graph /me | openid email profile User.Read | AD verified | Ya — Full |
+| Discord | discord.com | discord.com/api | /users/@me | identify email | verified | Ya — Full |
+| GitLab | gitlab.com | gitlab.com | /api/v4/user | read_user | confirmed_at | Ya — Full |
+| Facebook | facebook.com | graph.facebook.com | /me?fields= | email public_profile | default | Ya — Full |
+| Apple | appleid.apple.com | appleid.apple.com | id_token (JWT) | name email | — | Stub (ES256) |
 
 ## Pertanyaan yang masih tersisa
 

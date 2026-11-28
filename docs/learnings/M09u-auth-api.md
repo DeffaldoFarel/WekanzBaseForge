@@ -2,7 +2,7 @@
 
 > **Konsep:** mengubah mesin auth (M08-M09) menjadi HTTP API yang bisa dipakai aplikasi, dengan rate limiting anti-brute-force.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Membangun jembatan HTTP antara mesin auth (M08-M09) dan aplikasi user:
 - Register, login, refresh, logout, /me
@@ -11,7 +11,7 @@ Membangun jembatan HTTP antara mesin auth (M08-M09) dan aplikasi user:
 
 Ini melengkapi pola yang sama dengan M05u: mesin dulu (M08-M09), HTTP kemudian.
 
-## 🧠 Konsep Kunci: Dua Jenis API
+## Konsep Kunci: Dua Jenis API
 
 ```
 /api/admin/*     → untuk ADMIN BaseForge (dashboard) — API key
@@ -24,13 +24,13 @@ Dunia yang terpisah:
 
 Ini keputusan arsitektur dari M00 yang sekarang mulai terbayang penuh.
 
-## 🔐 Keputusan Desain (disetujui user)
+## Keputusan Desain (disetujui user)
 
 1. **Rate limiting login**: ya, sederhana (in-memory counter per IP, 10/menit)
 2. **Register langsung login**: ya (dapat tokens setelah daftar)
 3. **Email verification**: skip dulu (butuh SMTP), verified = true langsung
 
-## 📐 API
+## API
 
 Semua endpoint: `/api/p/:pid/auth/...` (pid = project id)
 
@@ -57,7 +57,7 @@ POST /auth/logout     { refreshToken }
   → 200 (revoke refresh)
 ```
 
-## 🛡️ Rate Limiting (sederhana, in-memory)
+## Rate Limiting (sederhana, in-memory)
 
 ```
 Map<ip, { count, resetAt }>
@@ -67,7 +67,7 @@ Map<ip, { count, resetAt }>
   Untuk Skenario A (single VPS), in-memory cukup.
 ```
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 server/src/auth/rateLimiter.ts   ← rate limiter sederhana
@@ -75,7 +75,7 @@ server/src/api/authRoutes.ts     ← endpoint auth per project
 server/tests/m09u-auth-api.test.ts ← test integrasi HTTP lengkap
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Register → user + tokens (auto-login)
 - [ ] Login → user + tokens; error seragam
@@ -87,7 +87,7 @@ server/tests/m09u-auth-api.test.ts ← test integrasi HTTP lengkap
 - [ ] Semua endpoint per-project (data terisolasi)
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Module-level config adalah jebakan klasik
 Bug tersulit M09u: adminAuth membaca `process.env` saat MODULE DIMUAT
@@ -116,4 +116,4 @@ di unit test (format response, header, status code). Kelemahan ditemukan:
 — diperbaiki dengan alias `nodeHttp`. Lesson: penamaan test helper harus
 tidak bentrok dengan module yang di-test.
 
-## ✅ Status: SELESAI (13/13 test M09u, 166/166 total) — 2026-09-12
+## Status: SELESAI (13/13 test M09u, 166/166 total) — 2026-09-12

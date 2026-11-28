@@ -1,57 +1,61 @@
-# ⚡ Serverless Functions & Triggers
+# Serverless Functions & Triggers
 
-BaseForge memiliki mesin komputasi fungsi serverless yang berjalan di atas sandbox **V8 Isolate nyata (`isolated-vm`)**. 
-
-Berbeda dengan sandbox `node:vm` biasa yang masih berbagi heap memory dengan host, `isolated-vm` mengisolasi memori sepenuhnya: kode pengguna tidak memiliki akses ke sistem operasi, filesystem (`fs`), `process`, atau `require`, serta dibatasi oleh kuota memori (32MB) dan batas waktu eksekusi (*timeout*).
+Function BaseForge berjalan di sandbox **V8 isolate (`isolated-vm`)**. Berbeda dengan `node:vm` yang berbagi heap dengan host, `isolated-vm` mengisolasi memori sepenuhnya: kode function tidak memiliki akses ke sistem operasi, filesystem, `process`, atau `require`, dan dibatasi kuota memori serta batas waktu eksekusi (lihat [Batas Eksekusi](#batas-eksekusi-timeoutms-dan-memorymb)).
 
 ---
 
-## 🎯 3 Mode Eksekusi Fungsi
+## Tiga Cara Menjalankan Function
 
-Sebuah fungsi dapat dipicu (*triggered*) melalui 3 cara:
+### 1. Callable (lewat HTTP)
 
-### 1. Callable Functions (Dipanggil via HTTP API)
-Fungsi dapat dieksekusi langsung oleh aplikasi frontend atau backend luar melalui request HTTP POST.
+`POST /api/p/:pid/functions/:name/execute`
 
-* **Endpoint:** `POST /api/p/:pid/functions/:name/execute`
-* **Body:**
-  ```json
-  {
-    "body": {
-      "nilaiA": 10,
-      "nilaiB": 25
-    }
-  }
-  ```
-* **Response (200 OK):**
-  ```json
-  {
-    "result": {
-      "total": 35
-    },
-    "logs": [
-      "[log] [\"menghitung:\", 10, 25]"
-    ]
-  }
-  ```
+```json
+{
+  "body": { "nilaiA": 10, "nilaiB": 25 },
+  "query": { "mode": "preview" }
+}
+```
 
----
+Di dalam function, nilai ini tersedia sebagai `req.body` dan `req.query`; `req.auth` berisi pengguna yang login (atau `null` untuk anonim).
 
-### 2. Database Triggers (Otomatis Setelah CRUD)
-Fungsi dapat dipicu secara otomatis setiap kali terjadi perubahan data pada koleksi tertentu:
-* Aksi yang didukung: `create`, `update`, `delete`.
-* **Konteks yang diterima di dalam fungsi:**
-  * `req.action` : Aksi yang terjadi ("create", "update", atau "delete").
-  * `req.collection` : Nama koleksi yang terpengaruh.
-  * `req.record` : Data record yang baru dibuat atau diubah.
-  * `req.previous` : Data record lama sebelum di-update (khusus aksi `update`).
+Respons `200 OK`:
 
-> 🛡️ **Fail-Open & Anti-Loop:** Eksekusi trigger bersifat *fire-and-forget* dan aman. Jika trigger mengalami error atau timeout (misal *infinite loop*), transaksi utama database **tetap sukses disimpan** dan server host tidak akan pernah crash.
+```json
+{
+  "result": { "total": 35 },
+  "logs": ["[log] [\"menghitung:\", 10, 25]"]
+}
+```
+
+* Function yang melempar error dibalas `400 FUNCTION_ERROR` beserta `logs`.
+* Function nonaktif dibalas `403`.
+* Rate limit: 30 pemanggilan per menit per IP per project.
+* Function dengan akses database (`dbAccess: true`) **tidak dapat** dipanggil end-user kecuali ditandai `callable: true` secara eksplisit, karena `$db` berjalan tanpa API Rules.
+* `logs` dikembalikan ke pemanggil. Jangan mencetak data sensitif dengan `console.log`.
+
+Admin dapat menjalankan function lewat `POST /api/admin/projects/:pid/functions/:name/execute`; respons admin juga memuat `durationMs` dan `memoryMb`.
 
 ---
 
-### 3. Scheduled Functions (Cron Jobs)
-Fungsi dapat dijalankan secara berkala pada jadwal tertentu menggunakan sintaks cron standar 5-field:
+### 2. Database trigger
+
+Function dijalankan otomatis setelah create, update, atau delete pada collection tertentu. Konteks di dalam function:
+
+| Properti | Isi |
+|---|---|
+| `req.action` | `"create"`, `"update"`, atau `"delete"`. |
+| `req.collection` | Nama collection. |
+| `req.record` | Record setelah operasi. Untuk delete: snapshot lengkap sebelum dihapus. |
+| `req.previous` | Record sebelum update; `null` untuk create dan delete. |
+
+Trigger bersifat *fire-and-forget*: bila trigger gagal atau timeout, operasi database tetap tersimpan dan server tidak terganggu. Error dicatat di riwayat eksekusi.
+
+---
+
+### 3. Terjadwal (cron)
+
+Function dijalankan berkala dengan sintaks cron 5 field:
 
 ```text
 ┌───────────── menit (0 - 59)
@@ -63,16 +67,20 @@ Fungsi dapat dijalankan secara berkala pada jadwal tertentu menggunakan sintaks 
 * * * * *
 ```
 
-*Contoh Jadwal:*
-* `*/15 * * * *` : Setiap 15 menit.
-* `0 0 * * *` : Setiap tengah malam (pukul 00:00).
-* `0 9 * * 1-5` : Pukul 09:00 pagi setiap hari kerja (Senin–Jumat).
+| Jadwal | Arti |
+|---|---|
+| `*/15 * * * *` | Setiap 15 menit. |
+| `0 0 * * *` | Setiap tengah malam. |
+| `0 9 * * 1-5` | Pukul 09:00 setiap hari kerja (Senin–Jumat). |
 
-*Anti Double-Fire:* Mesin scheduler BaseForge mencatat *execution history* di menit yang sama untuk memastikan fungsi tidak akan tereksekusi ganda jika tick scheduler berjalan berulang.
+* **Zona waktu:** jadwal dievaluasi dalam zona waktu IANA milik function (field `timezone`, mis. `Asia/Jakarta`). Default-nya `UTC`.
+* **Hari:** bila field hari-dalam-bulan **dan** hari-dalam-minggu sama-sama dibatasi, function berjalan bila **salah satunya** cocok (perilaku cron standar). Contoh: `0 0 1 * 1` berjalan setiap tanggal 1 dan setiap Senin.
+* **Tanpa eksekusi ganda:** scheduler mencatat menit terakhir function dijalankan, sehingga function tidak berjalan dua kali dalam menit yang sama.
+* Di dalam function, `req` berisi `{ scheduled: true, time: "<ISO timestamp>" }`.
 
 ---
 
-## 📝 Menulis Kode Fungsi
+## Menulis Kode Fungsi
 
 Kode fungsi ditulis dalam sintaks JavaScript murni. Fungsi memiliki akses ke variabel global `req` dan dapat mengembalikan nilai apapun yang dapat di-serialize ke JSON:
 
@@ -115,7 +123,7 @@ return {
 
 ---
 
-## 🌐 HTTP Keluar: `$http.send` (M25)
+## HTTP Keluar: `$http.send`
 
 Function dapat memanggil API eksternal (Stripe, WhatsApp API, dll.) lewat
 `$http.send` — **async, kembalian Promise, dan hanya aktif jika admin
@@ -123,7 +131,7 @@ mengisi Allowed HTTP Hosts pada function tersebut** (fail-safe: kosong =
 tanpa jaringan).
 
 ```javascript
-// Async/await didukung penuh (M25)
+// async/await didukung penuh
 const res = await $http.send({
   url: "https://api.stripe.com/v1/charges",
   method: "POST",
@@ -153,7 +161,7 @@ Total anggaran waktu function (timeoutMs) **termasuk** waktu menunggu `$http`
 
 ---
 
-## 🗄️ Akses Database: `$db` (M41)
+## Akses Database: `$db`
 
 `$db` memberi function akses **langsung ke database project — dalam proses yang
 sama**, tanpa lewat jaringan. Server, SQLite, dan runtime function hidup di satu
@@ -182,7 +190,7 @@ const upd  = await $db.collection('investments').update(id, { totalUnits: 42 });
 const gone = await $db.collection('investments').delete(id);     // boolean
 ```
 
-### ⚠️ `$db` berjalan sebagai admin — API rules TIDAK berlaku
+### `$db` berjalan sebagai admin — API rules TIDAK berlaku
 
 Ini **disengaja**: tugas function justru menulis field yang rules larang ditulis
 client (agregat yang dikelola backend). Konsekuensinya, kode di dalam function
@@ -203,7 +211,7 @@ tetap dihentikan wall-clock.
 
 ---
 
-## 🔑 Secrets: `$env` (M42)
+## Secrets: `$env`
 
 Function yang memanggil layanan luar (Stripe, Twilio, webhook pihak ketiga)
 butuh credential. Menaruhnya **di dalam kode function** berarti credential
@@ -251,7 +259,7 @@ kode**.
 
 ---
 
-## 📦 Module Registry: `$lib` (M43)
+## Module Registry: `$lib`
 
 Function adalah satu string kode tanpa `import`/`require`. Logika domain yang
 dipakai banyak function (mis. `shared/domain.ts` — di-import oleh beberapa
@@ -295,7 +303,7 @@ Function menautkan modul lewat `modules: string[]` saat POST/PATCH function.
 
 ---
 
-## ⏱️ Batas Eksekusi: `timeoutMs` & `memoryMb` (M44)
+## Batas Eksekusi: `timeoutMs` dan `memoryMb`
 
 Setiap function punya dua plafon yang **bisa diubah per function**:
 
@@ -307,13 +315,11 @@ Setiap function punya dua plafon yang **bisa diubah per function**:
 Function **berat** (agregasi besar, laporan, impor) bisa dinaikkan eksplisit:
 
 ```jsonc
-// POST/PATCH /api/admin/projects/:pid/functions/:name
+// POST /api/admin/projects/:pid/functions  atau  PATCH /api/admin/projects/:pid/functions/:name
 { "timeoutMs": 120000, "memoryMb": 256 }
 ```
 
-**Observability**: response execute mengembalikan `durationMs` dan `memoryMb`
-yang dipakai, sehingga pemilik bisa melihat kebutuhan nyata sebelum menaikkan
-plafon — angka dulu, bukan perasaan.
+Respons execute admin dan setiap entri riwayat eksekusi mencatat `durationMs` dan `memoryMb` yang benar-benar dipakai, sehingga plafon dapat dinaikkan berdasarkan pengukuran.
 
 ### Kenapa plafonnya lebih ketat dari Appwrite/Supabase
 
@@ -330,7 +336,7 @@ diberi heap/waktu tanpa batas.
 
 ---
 
-## 📜 Riwayat Eksekusi (M46)
+## Riwayat Eksekusi
 
 Setiap eksekusi function dicatat ke `_function_logs` — dari mana pun pemicunya:
 invoke admin (`callable`), invoke publik (`public`), database trigger
@@ -377,11 +383,10 @@ DELETE /api/admin/projects/:pid/functions/:name/logs
 
 ---
 
-## 🖥️ Mengelola Fungsi lewat Dashboard
+## Mengelola Function dari Dashboard
 
-Anda dapat membuat, mengedit, dan menguji fungsi secara visual melalui Admin Dashboard di `http://localhost:7701`:
-1. Masuk ke project Anda, pilih menu **Functions**.
-2. Klik tombol **New Function**.
-3. Atur nama, kode JavaScript, timeout (default: 2000 ms), dan apakah fungsi diaktifkan (*enabled*).
-4. Tambahkan **Trigger** (pilih koleksi dan aksi) atau masukkan ekspresi **Schedule** cron.
-5. Gunakan panel **Run & Test** di sebelah kanan editor untuk mencoba eksekusi langsung dengan payload JSON tiruan dan melihat log `console.log` secara *real-time*!
+1. Buka project, lalu menu **Functions**.
+2. Klik **New Function**.
+3. Isi nama dan kode, lalu atur timeout, memori, dan status aktif.
+4. Tambahkan trigger (collection dan aksi) atau jadwal cron beserta zona waktunya.
+5. Gunakan **Run** untuk menjalankan function dengan payload JSON uji dan melihat hasil serta log-nya.

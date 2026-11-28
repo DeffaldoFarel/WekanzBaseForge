@@ -12,9 +12,9 @@ export default function DocsLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <Navbar />
-      <div className="max-w-[1200px] mx-auto px-6 py-6 flex gap-8 items-start">
+      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row lg:gap-8 items-start">
         <DocsSidebar groups={groups} />
-        <main className="flex-1 min-w-0">{children}</main>
+        <main className="flex-1 min-w-0 w-full">{children}</main>
       </div>
     </>
   );

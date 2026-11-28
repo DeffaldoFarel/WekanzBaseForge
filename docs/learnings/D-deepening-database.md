@@ -3,7 +3,7 @@
 > **Tujuan:** Mengangkat SQL Database BaseForge dari "belajar" ke "siap produksi".
 > Setiap fitur dibangun dengan pemahaman, diuji dengan test, dan terdokumentasi.
 
-## 🎯 Prinsip
+## Prinsip
 
 Karena ini akan dipakai produksi, standarnya naik:
 1. **Kebenaran di atas kecepatan** — data tidak boleh corrupt/salah
@@ -12,9 +12,9 @@ Karena ini akan dipakai produksi, standarnya naik:
 
 ---
 
-## 📋 Roadmap Deepening (urutan prioritas)
+## Roadmap Deepening (urutan prioritas)
 
-### 🔴 Prioritas 1: Integritas Data (fondasi produksi)
+### Prioritas 1: Integritas Data (fondasi produksi)
 
 #### D1. Unique Constraint
 ```
@@ -51,7 +51,7 @@ Konsep: referential integrity, orphan records, delete strategies.
 
 ---
 
-### 🟡 Prioritas 2: Evolusi Skema (production pasti berubah)
+### Prioritas 2: Evolusi Skema (production pasti berubah)
 
 #### D4. Table Rebuild (ubah/hapus kolom dengan aman)
 ```
@@ -76,11 +76,11 @@ Konsep: versioned schema, reproducible deployments.
 
 ---
 
-### 🟢 Prioritas 3: Query Lanjutan (menyusul kebutuhan)
+### Prioritas 3: Query Lanjutan (menyusul kebutuhan)
 
 #### D6. Nested Expand Multi-Level (a.b.c)
 ```
-Saat ini: expand 'user' (1 level) ✓
+Saat ini: expand 'user' (1 level) [OK]
 Target: expand 'author.profile.city' (rekursif)
 ```
 Konsep: rekursi dalam batch loading, tetap hindari N+1 di setiap level.
@@ -95,26 +95,26 @@ Konsep: SQL aggregation, mengubah bentuk hasil query.
 
 ---
 
-## 📊 Estimasi & Urutan Kerja
+## Estimasi & Urutan Kerja
 
 | # | Fitur | Estimasi | Dampak Produksi | Status |
 |---|-------|----------|-----------------|--------|
-| D1 | Unique constraint | 1-2 jam | 🔴 Tinggi | ✅ SELESAI (7 test) |
-| D2 | Multi-relation | 2-3 jam | 🔴 Tinggi | ✅ SELESAI (7 test) |
-| D3 | Cascade delete | 2-3 jam | 🔴 Tinggi | ✅ SELESAI (6 test) |
-| D4 | Table rebuild | 2-3 jam | 🟡 Tinggi | ✅ SELESAI (5 test) |
-| D5 | Migration history | 2 jam | 🟡 Sedang | ✅ SELESAI (6 test) |
-| D6 | Nested expand | 1-2 jam | 🟡 Sedang | ✅ SELESAI (4 test) |
-| D7 | Aggregates | 2 jam | 🟢 Sedang | ✅ SELESAI (9 test) |
+| D1 | Unique constraint | 1-2 jam | Tinggi | Ya — SELESAI (7 test) |
+| D2 | Multi-relation | 2-3 jam | Tinggi | Ya — SELESAI (7 test) |
+| D3 | Cascade delete | 2-3 jam | Tinggi | Ya — SELESAI (6 test) |
+| D4 | Table rebuild | 2-3 jam | Tinggi | Ya — SELESAI (5 test) |
+| D5 | Migration history | 2 jam | Sedang | Ya — SELESAI (6 test) |
+| D6 | Nested expand | 1-2 jam | Sedang | Ya — SELESAI (4 test) |
+| D7 | Aggregates | 2 jam | Sedang | Ya — SELESAI (9 test) |
 
-**🎉 FASE DEEPENING TUNTAS (D1-D7) — SQL Database Production-Grade!**
+**Fase deepening tuntas (D1–D7): SQL database production-grade.**
 **Total: 110 test lulus, 44 test khusus deepening.**
 
 **Urutan kerja yang disarankan:** D1 → D2 → D3 → D4 → D5 → D6 → D7
 
 ---
 
-## ✅ Definisi "Production-Ready" untuk SQL Database
+## Definisi "Production-Ready" untuk SQL Database
 
 Selesai deepening ini ketika:
 - [ ] Email/username tidak bisa duplikat (unique)

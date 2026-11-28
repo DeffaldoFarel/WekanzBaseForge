@@ -2,7 +2,7 @@
 
 > **Konsep yang dipelajari:** arsitektur multi-tenant, dua lapisan database (platform vs project), HTTP router dari nol, token sederhana.
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Membangun "cangkang" platform tempat semua milestone berikutnya hidup:
 
@@ -11,7 +11,7 @@ Membangun "cangkang" platform tempat semua milestone berikutnya hidup:
 3. **Project database provisioning** — setiap project dapat file SQLite sendiri di `data/projects/<id>/data.db`
 4. **HTTP router buatan sendiri** — di atas `node:http`, tanpa framework, supaya paham apa yang sebenarnya dilakukan Express/Fastify
 
-## 🧠 Konsep Kunci
+## Konsep Kunci
 
 ### 1. Dua lapisan database
 
@@ -41,7 +41,7 @@ Express hanyalah pembungkus `node:http`. Dengan membangun router mini (method + 
 - Bagaimana middleware chaining bekerja
 - Bahwa "framework" itu bukan magic — hanya ~100 baris kode
 
-## 📐 API yang Dibangun di M00
+## API yang Dibangun di M00
 
 ### Admin API (untuk Dashboard)
 
@@ -81,7 +81,7 @@ token disimpan di MAP di memori → hilang saat restart (OK untuk M00)
 M08 akan mengganti ini dengan hashing + token persisten.
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] `GET /api/health` merespons
 - [ ] Login dengan kredensial env → dapat token
@@ -90,7 +90,7 @@ M08 akan mengganti ini dengan hashing + token persisten.
 - [ ] Request tanpa token → 401
 - [ ] Test: `npm test` hijau untuk semua endpoint
 
-## 📝 Catat Aha! Moments di Sini
+## Catat Aha! Moments di Sini
 
 ### Aha! #1 — Framework itu bukan magic
 Router yang kita tulis (matching `:id`, middleware chain, parse body) hanya
@@ -122,4 +122,4 @@ menyimpan data TENTANG collections. Database yang mendeskripsikan database.
 Solusinya justru lebih baik: `node:sqlite` bawaan Node 24 — zero dependency,
 API sinkron yang sama. Pelajaran: setiap dependency adalah tanggungan.
 
-## ✅ Status: SELESAI (11/11 test lulus) — 2026-09-11
+## Status: SELESAI (11/11 test lulus) — 2026-09-11

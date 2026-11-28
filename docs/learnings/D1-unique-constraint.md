@@ -2,38 +2,38 @@
 
 > **Konsep:** unique index, race condition pada insert, dan error handling yang ramah untuk produksi.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 ```typescript
 // Tanpa unique constraint, ini BISA terjadi:
 createRecord('users', { email: 'farel@x.com', name: 'Farel' });
 createRecord('users', { email: 'farel@x.com', name: 'Farel Palsu' });
-// → DUA user dengan email sama! Login jadi ambigu. 💀
+// → DUA user dengan email sama! Login jadi ambigu.
 ```
 
 Di produksi, duplikat pada field identitas (email, username) adalah bencana.
 Unique constraint membuat database MENOLAK duplikat di level mesin — bukan
 hanya di kode aplikasi (yang bisa dilewati).
 
-## 🧠 Kenapa Validasi di Kode Tidak Cukup?
+## Kenapa Validasi di Kode Tidak Cukup?
 
 ```typescript
-// ❌ RENTAN race condition:
+// [X] RENTAN race condition:
 const existing = getUserByEmail(email);  // cek dulu
 if (!existing) createUser(email);        // baru buat
 
 // Dua request bersamaan:
 //   Request A: cek → tidak ada → (belum sempat buat)
 //   Request B: cek → tidak ada → (belum sempat buat)
-//   Request A: buat ✓
-//   Request B: buat ✓  ← DUPLIKAT terjadi!
+//   Request A: buat [OK]
+//   Request B: buat [OK]  ← DUPLIKAT terjadi!
 ```
 
 Satu-satunya pertahanan yang benar: **UNIQUE constraint di database itu
 sendiri** — mesin SQLite yang menegakkannya secara atomik, tidak bisa
 dilewati oleh race condition.
 
-## 📐 Desain
+## Desain
 
 ### 1. Tambah `unique` ke FieldDefinition
 ```typescript
@@ -57,7 +57,7 @@ Pesan ramah untuk produksi:
 Konsep: menerjemahkan error mesin menjadi pesan yang bisa ditampilkan
 ke user. Ini penting untuk produksi (target skenario A & C).
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 fieldTypes.ts   → tambah `unique?: boolean` + validasi
@@ -66,7 +66,7 @@ records.ts      → tangkap UNIQUE constraint error → pesan ramah
 tests/d1-unique.test.ts → bukti duplikat ditolak + race condition aman
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Field bisa didefinisikan `unique: true`
 - [ ] UNIQUE INDEX terbentuk di SQLite
@@ -76,7 +76,7 @@ tests/d1-unique.test.ts → bukti duplikat ditolak + race condition aman
 - [ ] Pesan error menyebut field & nilai yang duplikat
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Keunikan harus ditegakkan oleh MESIN, bukan kode
 Pelajaran terpenting D1: validasi "cek dulu baru buat" di kode aplikasi
@@ -100,9 +100,9 @@ nanti bisa memetakannya ke HTTP 409 Conflict dengan struktur yang jelas,
 berbeda dari error validasi biasa. Tipe error yang spesifik = penanganan
 yang spesifik.
 
-### 🎉 D1 SELESAI — integritas data naik satu level
+### D1 SELESAI — integritas data naik satu level
 Field identitas (email, username) sekarang dijamin unik oleh mesin
 database. Ini fondasi penting untuk fase Auth (M08-M11) nanti — login
 bergantung pada email/username yang unik!
 
-## ✅ Status: SELESAI (7/7 test D1, 73/73 total) — 2026-09-11
+## Status: SELESAI (7/7 test D1, 73/73 total) — 2026-09-11

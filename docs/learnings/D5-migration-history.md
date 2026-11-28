@@ -2,7 +2,7 @@
 
 > **Konsep:** versioned schema, audit trail, dan reproducible schema changes.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Di D4 kita bisa mengubah skema dengan aman. Tapi di produksi yang berjalan berbulan-bulan, muncul pertanyaan:
 
@@ -13,7 +13,7 @@ Di D4 kita bisa mengubah skema dengan aman. Tapi di produksi yang berjalan berbu
 
 Tanpa catatan, perubahan skema adalah "sejarah yang hilang" — dan itu berbahaya saat debugging atau deploy.
 
-## 💡 Solusi: Tabel `_migrations`
+## Solusi: Tabel `_migrations`
 
 Setiap perubahan skema dicatat sebagai record di tabel `_migrations`:
 
@@ -31,7 +31,7 @@ _migrations
 
 **Schema-as-data (M03) sekarang juga punya HISTORY-as-data!**
 
-## 📐 Desain
+## Desain
 
 ### 1. Tabel `_migrations`
 Dibuat otomatis saat initSchemaTable (seperti _collections).
@@ -50,14 +50,14 @@ getMigrations(db, 'habits')          // migrasi untuk collection tertentu
 getSchemaVersion(db, 'habits')       // berapa kali habits berubah
 ```
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 schema.ts       → _migrations table + recordMigration() + hook ke 4 operasi
 tests/d5-migration-history.test.ts → bukti history tercatat dengan benar
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Tabel `_migrations` terbentuk otomatis
 - [ ] create/add_column/rebuild/drop tercatat otomatis
@@ -66,7 +66,7 @@ tests/d5-migration-history.test.ts → bukti history tercatat dengan benar
 - [ ] getMigrations per collection bekerja
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Schema-as-data sekarang punya HISTORY-as-data
 Di M03 kita belajar bahwa skema bisa disimpan sebagai data (_collections).
@@ -93,9 +93,9 @@ itu pasti terlupakan. Dengan mencatat OTOMATIS di dalam define/update/
 rebuild/delete, history selalu akurat tanpa bergantung pada kedisiplinan.
 Sistem yang baik membuat hal benar terjadi secara default.
 
-### 🎉 D5 SELESAI — evolusi skema sekarang terkelola & terlacak
+### D5 SELESAI — evolusi skema sekarang terkelola & terlacak
 D4 membuat skema bisa berubah dengan aman; D5 membuat perubahan itu
 tercatat dan bisa ditelusuri. Bersama-sama, evolusi skema di BaseForge
 kini production-ready.
 
-## ✅ Status: SELESAI (6/6 test D5, 97/97 total) — 2026-09-11
+## Status: SELESAI (6/6 test D5, 97/97 total) — 2026-09-11

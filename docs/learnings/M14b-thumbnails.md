@@ -2,14 +2,14 @@
 
 > **Konsep:** `?thumb=WxH` di URL file menghasilkan thumbnail on-demand — format & semantik persis PocketBase, generate lazily, cache di disk.
 
-## 🎯 Latar
+## Latar
 
 Riset: PocketBase punya thumbnail BUILT-IN (first-class); Firebase tidak
 di core tapi menyediakan official extension `storage-resize-images`
 (based on Sharp). Keputusan user: **Pilihan A — gaya PocketBase**,
 dengan Sharp sebagai satu-satunya native dependency.
 
-## 🧠 Semantik Format (identik PocketBase)
+## Semantik Format (identik PocketBase)
 
 ```
 ?thumb=100x300   → crop ke 100x300 (dari center)
@@ -24,7 +24,7 @@ MIME didukung: jpg, jpeg, png, gif, webp. Non-image → error ramah 400.
 Lazily: dibuat saat request PERTAMA, cache di
 `thumbs_<filename>/<spec>_<filename>` — request berikutnya baca disk.
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 core/thumbs.ts            → parseThumbSize + isThumbable + getThumb + deleteThumbs
@@ -33,7 +33,7 @@ package.json              → + sharp (native, prebuilt binaries)
 tests/m14b-thumbs.test.ts → 12 test
 ```
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Lazy generation: upload tetap cepat, biaya dibayar per-ukuran
 Berbeda dengan Firebase (generate saat upload via storage trigger),
@@ -45,7 +45,7 @@ melambat.
 ### Aha! #2 — fit:'fill' = STRETCH, bukan preserve ratio!
 Bug pertama: 0x50 memakai fit:'fill' → hasil 200x50 (ratio rusak!).
 Sharp hanya preserve ratio kalau KITA TIDAK set fit. Fix: hapus fit →
-100x50 ✅. Lesson: 'fill' berarti "penuhi kedua dimensi", bukan "auto".
+100x50 (sesuai harapan). Lesson: 'fill' berarti "penuhi kedua dimensi", bukan "auto".
 
 ### Aha! #3 — Cache key = spesifikasi mentah
 `thumbs_photo.jpg/100x100_photo.jpg` — string spesifikasi dipakai
@@ -57,4 +57,4 @@ Regex membatasi format (1-5 digit), tapi 99999x99999 tetap valid
 secara format. Sharp `withoutEnlargement: true` menolak memperbesar →
 output ≤ ukuran asli — DoS lewat ukuran thumb gagal by construction.
 
-## ✅ Status: SELESAI — 12/12 test, 200/200 total; E2E HTTP: 800x600 → ?thumb=100x100 = 100x100 crop; 0x150=200x150; 300x0=300x225; 200x200f=200x150; invalid=400; non-image=400 — 2026-09-12
+## Status: SELESAI — 12/12 test, 200/200 total; E2E HTTP: 800x600 → ?thumb=100x100 = 100x100 crop; 0x150=200x150; 300x0=300x225; 200x200f=200x150; invalid=400; non-image=400 — 2026-09-12

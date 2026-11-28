@@ -1,122 +1,115 @@
-# 📡 Realtime Subscriptions (SSE)
+# Realtime Subscriptions (SSE)
 
-BaseForge menyediakan fitur langganan data langsung (*live subscriptions*) menggunakan standar protokol **Server-Sent Events (SSE)**. 
-
-Berbeda dengan WebSocket yang membutuhkan dependensi protokol tambahan, SSE berjalan di atas koneksi HTTP biasa, bekerja secara native di semua browser via `EventSource`, ramah proxy/firewall, dan otomatis reconnect saat koneksi terputus.
+BaseForge mengirim perubahan data secara live melalui **Server-Sent Events (SSE)**. SSE berjalan di atas HTTP biasa, didukung semua browser lewat `EventSource`, ramah proxy, dan reconnect otomatis saat koneksi terputus.
 
 ---
 
-## ⚡ Cara Kerja
+## Cara Kerja
 
-1. Klien membuka koneksi stream HTTP ke `/api/p/:pid/realtime`.
-2. Server merespons dengan event awal `PB_CONNECT` yang berisi `clientId` unik.
-3. Klien mengirim request `POST` untuk mendaftarkan topik koleksi yang ingin dipantau.
-4. Setiap kali terjadi penambahan, pengubahan, atau penghapusan record di server, event akan langsung terdorong ke klien yang berlangganan.
+1. Klien membuka stream `GET /api/p/:pid/realtime`.
+2. Server mengirim event `PB_CONNECT` berisi `clientId`.
+3. Klien mendaftarkan topik lewat `POST /api/p/:pid/realtime`.
+4. Setiap create, update, atau delete pada collection yang dipantau dikirim ke klien sebagai event.
 
-> 🔒 **Keamanan Otomatis:** Server mengevaluasi `listRule` **saat mempublikasikan event**. Jika sebuah record dibuat di koleksi privat milik pengguna A, pengguna B tidak akan pernah menerima event tersebut!
-
----
-
-## 🌐 Endpoint Realtime
-
-### 1. Buka Koneksi Stream
-* **Method:** `GET`
-* **URL:** `/api/p/:pid/realtime?token=<jwt>` *(opsional)*
-* **Headers:** `Authorization: Bearer <jwt> (opsional — token juga bisa dikirim via query param `?token=`, karena API `EventSource` browser tidak bisa mengirim header kustom).
-* Token **tidak valid** → respons `401` (bukan diam-diam jatuh ke anonymous). Tanpa token, koneksi bersifat anonymous — event hanya sampai untuk koleksi dengan rule publik.
-* Auth bisa juga **di-upgrade belakangan** lewat `Authorization` di request POST subscribe (lihat di bawah) — pola standar SDK.
-
-### 2. Berlangganan Topik (Bulk Sync)
-* **Method:** `POST`
-* **URL:** `/api/p/:pid/realtime`
-* **Headers:** `Authorization: Bearer <jwt> — jika disertakan dan valid, **auth koneksi SSE di-upgrade** ke user/token tersebut; token invalid → `401`.
-* **Body:**
-  ```json
-  {
-    "clientId": "cl_xyz123...",
-    "subscriptions": [
-      "posts/*",
-      "chats/rec_456"
-    ]
-  }
-  ```
-* **Semantik REPLACE:** seluruh set langganan klien diganti dengan set yang dikirim — idempotent, aman dipanggil ulang setelah reconnect. Array kosong = berhenti berlangganan semua.
-* Batas: maks 100 topik per request; `clientId` harus sudah connect (`404` jika belum).
-
-Format topik langganan:
-* `<koleksi>` atau `<koleksi>/*` : Memantau semua perubahan (create, update, delete) pada satu koleksi.
-* `<koleksi>/<id>` : Memantau hanya record spesifik tertentu (difilter di server).
+**Keamanan:** server mengevaluasi `listRule` collection **saat event dipublikasikan**. Pelanggan hanya menerima event untuk record yang boleh mereka lihat — termasuk event delete, yang dievaluasi terhadap snapshot record sebelum dihapus.
 
 ---
 
-## 📨 Jenis-Jenis Event
+## Endpoint
 
-| Tipe Event | Deskripsi | Payload Data |
-|---|---|---|
-| **`PB_CONNECT`** | Dikirim saat koneksi pertama kali tersambung. | `{ "clientId": "cl_..." }` |
-| **`PB_CREATE`** | Terjadi saat ada record baru dibuat. | Objek record lengkap yang baru dibuat. |
-| **`PB_UPDATE`** | Terjadi saat ada record yang diubah. | Objek record terbaru. |
-| **`PB_DELETE`** | Terjadi saat ada record dihapus. | Objek record lengkap (snapshot sebelum hapus) — subscriber tetap bisa memfilter berdasarkan `userId` dsb. |
+### Membuka stream
+
+`GET /api/p/:pid/realtime`
+
+* Token opsional, lewat header `Authorization: Bearer <accessToken>` atau query `?token=<accessToken>` (API `EventSource` di browser tidak dapat mengirim header).
+* Tanpa token, koneksi bersifat anonim dan hanya menerima event dari collection yang rule-nya mengizinkan anonim.
+* Token tidak valid, kedaluwarsa, atau milik akun nonaktif dibalas `401`.
+* Saat access token kedaluwarsa, server menutup stream. Klien perlu refresh token lalu menyambung ulang (SDK melakukannya otomatis).
+* Server mengirim komentar `: ping` setiap 30 detik agar koneksi tidak diputus proxy.
+
+### Mengatur langganan
+
+`POST /api/p/:pid/realtime`
+
+```json
+{
+  "clientId": "cl_xyz123",
+  "subscriptions": ["posts/*", "chats/rec_456"]
+}
+```
+
+* **Semantik replace:** seluruh langganan klien diganti dengan daftar yang dikirim. Aman dipanggil ulang setelah reconnect; array kosong berarti berhenti berlangganan semuanya.
+* Header `Authorization` opsional. Bila disertakan dan valid, autentikasi koneksi SSE ditingkatkan ke pengguna tersebut; token tidak valid dibalas `401`.
+* Maksimal 100 topik. `clientId` yang belum terhubung dibalas `404`.
+
+Format topik:
+
+| Topik | Arti |
+|---|---|
+| `<collection>` atau `<collection>/*` | Semua perubahan pada collection. |
+| `<collection>/<recordId>` | Hanya perubahan pada satu record. |
+
+### Endpoint tambahan
+
+| Endpoint | Keterangan |
+|---|---|
+| `POST /api/p/:pid/realtime/subscribe` | Menambah satu langganan secara bertahap: `{ clientId, collection, filter? }`. Mengembalikan `subId` dan memicu event `PB_SUBSCRIBE`. |
+| `POST /api/p/:pid/realtime/unsubscribe` | Menghapus satu langganan: `{ clientId, subId }`. |
+| `GET /api/p/:pid/realtime/stats` | Statistik koneksi project. Butuh token admin. |
 
 ---
 
-## 💻 Contoh Implementasi Frontend (JavaScript)
+## Event
 
-Berikut contoh lengkap cara mengonsumsi realtime di aplikasi Web klien:
+| Event | Data |
+|---|---|
+| `PB_CONNECT` | `{ "clientId": "cl_..." }` |
+| `PB_SUBSCRIBE` | `{ "tokenId": "...", "collection": "..." }` — hanya untuk endpoint `/subscribe`. |
+| `PB_CREATE` | `{ "collection": "posts", "action": "create", "record": { ... } }` |
+| `PB_UPDATE` | `{ "collection": "posts", "action": "update", "record": { ... } }` |
+| `PB_DELETE` | `{ "collection": "posts", "action": "delete", "record": { ... } }` — `record` berisi snapshot lengkap sebelum dihapus. |
+
+---
+
+## Contoh (JavaScript, tanpa SDK)
 
 ```javascript
 const PID = 'q9tylwaruigffwr';
 const BASE_URL = 'http://localhost:5100';
 
-// 1. Buat koneksi EventSource (token via query param — EventSource
-//    tidak bisa mengirim header Authorization)
+// Token dikirim lewat query karena EventSource tidak mendukung header.
 const sse = new EventSource(`${BASE_URL}/api/p/${PID}/realtime?token=${accessToken}`);
 
-let clientId = null;
-
-// Tangkap event saat pertama kali terhubung
 sse.addEventListener('PB_CONNECT', async (e) => {
-  const data = JSON.parse(e.data);
-  clientId = data.clientId;
-  console.log('Terhubung ke Realtime! Client ID:', clientId);
+  const { clientId } = JSON.parse(e.data);
 
-  // 2. Daftarkan koleksi yang ingin dipantau — semantik REPLACE.
-  //    Sertakan Authorization di POST ini untuk meng-upgrade auth koneksi
-  //    (pola SDK: token user dikirim lewat POST, bukan lewat EventSource).
   await fetch(`${BASE_URL}/api/p/${PID}/realtime`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + accessToken
+      Authorization: 'Bearer ' + accessToken,
     },
-    body: JSON.stringify({
-      clientId: clientId,
-      subscriptions: ['messages/*'] // Pantau semua pesan masuk
-    })
+    body: JSON.stringify({ clientId, subscriptions: ['messages/*'] }),
   });
 });
 
-// 3. Tangkap event pembuatan record baru
-sse.addEventListener('PB_CREATE', (e) => {
-  const record = JSON.parse(e.data);
-  console.log('Pesan baru diterima:', record);
-  // Perbarui UI Anda secara live!
-});
+for (const type of ['PB_CREATE', 'PB_UPDATE', 'PB_DELETE']) {
+  sse.addEventListener(type, (e) => {
+    const { collection, action, record } = JSON.parse(e.data);
+    console.log(collection, action, record.id);
+  });
+}
 
-// 4. Tangkap event update record
-sse.addEventListener('PB_UPDATE', (e) => {
-  const record = JSON.parse(e.data);
-  console.log('Record di-update:', record);
-});
-
-// 5. Tangkap event delete record
-sse.addEventListener('PB_DELETE', (e) => {
-  const payload = JSON.parse(e.data);
-  console.log('Record dihapus:', payload.id);
-});
-
-// Error handling
-sse.onerror = (err) => {
-  console.error('Koneksi realtime terputus, mencoba menyambung kembali...', err);
+sse.onerror = () => {
+  // EventSource menyambung ulang otomatis. Setelah tersambung, PB_CONNECT
+  // dikirim lagi dengan clientId baru, dan handler di atas mendaftarkan ulang topik.
 };
+```
+
+Dengan SDK, reconnect, pendaftaran ulang topik, dan refresh token ditangani otomatis:
+
+```ts
+const unsubscribe = await bf.realtime.subscribe('messages/*', (event) => {
+  console.log(event.action, event.record);
+});
 ```

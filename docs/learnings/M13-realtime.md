@@ -2,19 +2,19 @@
 
 > **Konsep:** langganan perubahan collection secara realtime — client menerima event create/update/delete SEBELUM long-polling diciptakan (ok, setelahnya — tapi jauh lebih elegan!).
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Sampai M13, client harus POLLING untuk tahu data baru: "apakah ada
 record baru? sekarang? sekarang?" — boros request & delay. Realtime
 memutar arah: server MENGIRIM ke client saat data berubah.
 
-## 🧠 Kenapa SSE, bukan WebSocket?
+## Kenapa SSE, bukan WebSocket?
 
 | Aspek | SSE | WebSocket |
 |---|---|---|
 | Arah | server → client (one-way) | dua arah |
 | Protocol | HTTP biasa | upgrade ke ws:// |
-| Auth | Bearer header biasa ✅ | butuh token di query/cookie |
+| Auth | Bearer header biasa | butuh token di query/cookie |
 | Reconnect | otomatis by browser | manual |
 | Format | text stream (event: + data:) | frame binary/text |
 
@@ -23,7 +23,7 @@ dan cukup untuk kasus "data berubah → UI update". MQTT/WebSocket cuma
 perlu kalau client juga kirim data realtime (chat, game) — itu tugas
 server functions nanti.
 
-## 🎫 PB_CONNECT + model token (keamanan realtime)
+## PB_CONNECT + model token (keamanan realtime)
 
 SSE TIDAK bisa set header setelah connect (EventSource API terbatas).
 Pola PocketBase:
@@ -37,7 +37,7 @@ Model token: setiap subscribe → server kirim PB_SUBSCRIBE dengan
 token unik per (koneksi, collection, filter). Event hanya dikirim ke
 subscriber dengan rule yang lolos.
 
-## 📡 Format wire (SSE)
+## Format wire (SSE)
 
 ```
 event: PB_CONNECT
@@ -52,7 +52,7 @@ data: {"collection":"posts","record":{...}}
 event: PB_UPDATE / PB_DELETE — sama bentuknya
 ```
 
-## 🏗️ Arsitektur: pub/sub di memory, broadcast saat CRUD
+## Arsitektur: pub/sub di memory, broadcast saat CRUD
 
 ```
 RealtimeHub (singleton per proses)
@@ -70,7 +70,7 @@ records.ts tambah hook: setelah INSERT/UPDATE/DELETE sukses →
 hub.publish(...). Karena Core tidak tahu projectId (multi-tenant),
 projectId di-pass dari API layer (sudah ada — publicRoutes).
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] RealtimeHub: connect/subscribe/unsubscribe/publish
 - [ ] GET /api/realtime (SSE) + POST /api/realtime (connect)
@@ -82,7 +82,7 @@ projectId di-pass dari API layer (sudah ada — publicRoutes).
 - [ ] Integration test dengan HTTP client nyata
 - [ ] Jurnal + commit
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — SSE = HTTP biasa, auth gratis
 Tidak ada upgrade protocol, tidak ada library ws. Koneksi SSE hanyalah
@@ -116,4 +116,4 @@ RealtimeHub singleton menyimpan koneksi lintas project. Publish butuh
 db+meta project — di-pass dari API layer (yang tahu projectId). Core
 tetap ignorant terhadap multi-tenancy — arsitektur M00 tetap utuh.
 
-## ✅ Status: SELESAI — 7/7 test realtime (HTTP+SSE nyata), 207/207 total — 2026-09-12
+## Status: SELESAI — 7/7 test realtime (HTTP+SSE nyata), 207/207 total — 2026-09-12

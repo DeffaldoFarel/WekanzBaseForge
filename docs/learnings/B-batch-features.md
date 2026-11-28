@@ -47,25 +47,25 @@ POST /api/admin/projects/:pid/collections/:name/records/batch
 
 ---
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
-Batch 1: select, autodate, url bekerja + tervalidasi + test ✅
-Batch 2: backup & restore database bekerja + test ✅
-Batch 3: duplikasi collection + batch insert bekerja + test ✅
+Batch 1: select, autodate, url bekerja + tervalidasi + test
+Batch 2: backup & restore database bekerja + test
+Batch 3: duplikasi collection + batch insert bekerja + test
 
 ---
 
-## 📝 Hasil & Aha! Moments
+## Hasil & Aha! Moments
 
 ### Hasil (angka nyata, 12 Sep 2026)
 
 | Fitur | Hasil |
 |-------|-------|
-| Field `select` | ✅ Validasi terhadap `options.values` |
-| Field `url` | ✅ Validasi http/https via `new URL()` |
-| Field `autodate` | ✅ Auto-fill onCreate & onUpdate |
-| Backup | ✅ `VACUUM INTO` — skema + data tersalin konsisten |
-| Duplikasi collection | ✅ Skema (+opsional data) |
+| Field `select` | Ya — Validasi terhadap `options.values` |
+| Field `url` | Ya — Validasi http/https via `new URL()` |
+| Field `autodate` | Ya — Auto-fill onCreate & onUpdate |
+| Backup | Ya — `VACUUM INTO` — skema + data tersalin konsisten |
+| Duplikasi collection | Ya — Skema (+opsional data) |
 | Batch insert 2000 record | **1765ms → 267ms (6.6x lebih cepat)** |
 
 ### Aha! #1 — VACUUM INTO: backup yang benar-benar konsisten
@@ -95,4 +95,4 @@ union, (2) mapping SQL, (3) validasi. Tiga tempat, ~15 menit per tipe.
 Inilah hadiah dari arsitektur "fieldTypes sebagai sumber kebenaran" yang
 kita rancang di M03. Desain yang baik membuat penambahan fitur jadi murah.
 
-## ✅ Status: SELESAI — Batch 1-3 tuntas (126/126 test total) — 2026-09-12
+## Status: SELESAI — Batch 1-3 tuntas (126/126 test total) — 2026-09-12

@@ -59,7 +59,7 @@ filter gabungan (AND)         100 item   19.0 ms
 
 ```
 SUM(idr) via REST   = -71.557.031
-SUM(idr) dari seed  = -71.557.031        ✅ identik
+SUM(idr) dari seed  = -71.557.031        [OK] identik
 GROUP BY investment_id → 103 grup, 103/103 cocok dengan seed
 ```
 
@@ -70,7 +70,7 @@ GROUP BY investment_id → 103 grup, 103/103 cocok dengan seed
 | BaseForge agregasi REST | **7,1 ms** | **19 byte** |
 | BaseForge tarik 414 dok | 18,7 ms | 104 KB |
 | Appwrite tarik 414 dok | 757 ms | 240 KB |
-| Appwrite agregasi | ❌ HTTP 400 | — |
+| Appwrite agregasi | Tidak — HTTP 400 | — |
 
 **106× lebih cepat, 12.665× lebih sedikit data** untuk jawaban yang sama.
 Catatan jujur: BaseForge berjalan lokal, Appwrite lewat jaringan ke VPS —
@@ -82,20 +82,20 @@ agregasi dihitung di server.
 
 | Kebutuhan | Status |
 |---|---|
-| Auth collection | ✅ |
-| Permission per-user (rules) | ✅ saat create |
-| Isolasi data terbukti | ✅ A=3/6000, B=2/1200, anonim=0, admin bypass |
-| Index B-Tree | ✅ via `PUT` |
-| Realtime SSE | ✅ |
-| Storage | ✅ |
-| Functions | ✅ |
-| Full-text search | ✅ |
-| Export JSON | ✅ |
-| `PATCH` additive (ALTER TABLE) | ✅ |
+| Auth collection | Ya |
+| Permission per-user (rules) | Ya — saat create |
+| Isolasi data terbukti | Ya — A=3/6000, B=2/1200, anonim=0, admin bypass |
+| Index B-Tree | Ya — via `PUT` |
+| Realtime SSE | Ya |
+| Storage | Ya |
+| Functions | Ya |
+| Full-text search | Ya |
+| Export JSON | Ya |
+| `PATCH` additive (ALTER TABLE) | Ya |
 
 ---
 
-## 🚨 Tiga Blocker yang Ditemukan
+## Tiga Blocker yang Ditemukan
 
 ### B1 — Nama field wajib huruf kecil (48% atribut ditolak)
 
@@ -130,10 +130,10 @@ TypeScript tidak protes karena nilainya datang dari variabel (excess property
 check hanya berlaku untuk objek literal).
 
 ```
-PUT   .../collections/:name  { rules: {...} }  → HTTP 200 ✅
-GET   .../collections/:name                    → rules: null ❌
+PUT   .../collections/:name  { rules: {...} }  → HTTP 200 [OK]
+GET   .../collections/:name                    → rules: null [X]
 
-PATCH .../collections/:name/rules              → 200 dan TERSIMPAN ✅ (jalur yang benar)
+PATCH .../collections/:name/rules              → 200 dan TERSIMPAN [OK] (jalur yang benar)
 ```
 
 Ini pola yang **sama persis** dengan bug `expand` di M19: route mengirim,
@@ -155,8 +155,8 @@ koleksi `billings`, yang di skema aslinya memang memuat `order` dua kali.
 
 ### #1 — Parity bukan daftar fitur, tapi daftar hambatan
 
-Sebelum M20, tabel fitur BaseForge terlihat lengkap: CRUD ✅ auth ✅ realtime ✅
-storage ✅ functions ✅ agregasi ✅. Semua benar. Tapi migrasi nyata berhenti di
+Sebelum M20, tabel fitur BaseForge terlihat lengkap: CRUD, auth, realtime,
+storage, functions, agregasi: semua ditandai selesai. Semua benar. Tapi migrasi nyata berhenti di
 **baris pertama**: nama field ditolak.
 
 Satu aturan validasi tiga baris memblokir 48% skema — lebih menentukan daripada

@@ -2,7 +2,7 @@
 
 > **Konsep:** kenapa password tidak boleh disimpan apa adanya, hashing vs enkripsi, salt, scrypt, dan timing attack.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Sampai M00, password admin disimpan **plaintext di env var** — kita sengaja begitu untuk belajar. Sekarang saatnya membangun auth yang BENAR.
 
@@ -10,15 +10,15 @@ Sampai M00, password admin disimpan **plaintext di env var** — kita sengaja be
 
 ```
 Jika database bocor (SQL injection, server dibobol, backup hilang):
-  ✗ Plaintext  → SEMUA password user langsung terbaca 💀
-  ✗ MD5/SHA256 → bisa di-crack dengan rainbow table (miliaran hash siap pakai)
-  ✗ Enkripsi   → kunci enkripsi juga di server → ikut bocor
-  
-  ✓ Hash lambat + salt (bcrypt/scrypt/argon2) → satu password butuh
+  [X] Plaintext  → SEMUA password user langsung terbaca
+  [X] MD5/SHA256 → bisa di-crack dengan rainbow table (miliaran hash siap pakai)
+  [X] Enkripsi   → kunci enkripsi juga di server → ikut bocor
+
+  [OK] Hash lambat + salt (bcrypt/scrypt/argon2) → satu password butuh
     BERHARI-BERHARI untuk di-crack, dan tiap password hash-nya beda
 ```
 
-## 🧠 Konsep Kunci
+## Konsep Kunci
 
 ### 1. Hash vs Enkripsi
 ```
@@ -74,7 +74,7 @@ tidak merusak password lama (verifikasi membaca parameter dari hash itu sendiri)
 `crypto.timingSafeEqual` membandingkan dengan waktu konstan. (Sekarang
 kita pakai untuk password, bukan hanya token!)
 
-## 📐 Yang Dibangun
+## Yang Dibangun
 
 ```
 server/src/auth/password.ts:
@@ -95,7 +95,7 @@ server/tests/m08-password.test.ts:
   - format hash valid
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] hashPassword menghasilkan format scrypt lengkap
 - [ ] Password sama + salt beda → hash beda
@@ -105,7 +105,7 @@ server/tests/m08-password.test.ts:
 - [ ] Kekuatan password divalidasi (min 8 karakter)
 - [ ] Test lulus + jurnal
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Hasil benchmark (angka nyata)
 
@@ -147,4 +147,4 @@ Windows (pelajaran M01 berulang!). scrypt bawaan node:crypto: finalis
 kompetisi yang sama, battle-tested, zero dependency. "Cukup baik" yang
 bekerja > "terbaik" yang tidak bisa diinstall.
 
-## ✅ Status: SELESAI (15/15 test M08, 140/140 total) — 2026-09-12
+## Status: SELESAI (15/15 test M08, 140/140 total) — 2026-09-12

@@ -2,23 +2,23 @@
 
 > **Konsep:** kelola functions dari UI — editor kode, badge schedule/trigger, toggle enabled, dan Run panel dengan output + console logs.
 
-## 🎯 Fitur
+## Fitur
 
 ```
-📋 Daftar function:
-   nama + badge (⏰ cron / 🔗 collection:actions / ▶ callable) + timeout
+Daftar function:
+   nama + badge (cron / collection:actions / callable) + timeout
    toggle enabled (checkbox) · ▶ Run · Edit · Hapus
 
-✏️ Editor modal (create & edit):
+Editor modal (create & edit):
    name · code (textarea mono, spellcheck off) · timeoutMs
    schedule (cron) · triggers (dropdown collection + checkbox actions)
 
-▶️ Run panel inline:
-   input req.body (JSON) → ✅/❌ + durasi + result JSON + console logs
+Run panel inline:
+   input req.body (JSON) → [OK]/[X] + durasi + result JSON + console logs
    (admin execute — tetap bisa walau disabled, untuk debug)
 ```
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 lib/api.ts                          → listFunctions/createFunction/
@@ -28,7 +28,7 @@ app/projects/[id]/functions/page.tsx → halaman lengkap (menggantikan
                                       placeholder [service])
 ```
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Run panel = Cloud Functions console pribadi
 Firebase punya console dengan tab "Testing" untuk invoke function + lihat
@@ -53,4 +53,4 @@ Trik browser test berulang: [...buttons].find(b => b.textContent
 Dan DataTransfer trick dari M14u tetap dipakai untuk isi textarea
 programmatik (setter prototype + dispatchEvent).
 
-## ✅ Status: SELESAI — verifikasi browser nyata: create via UI → run dengan body → result + logs + toggle enabled — 2026-09-12
+## Status: SELESAI — verifikasi browser nyata: create via UI → run dengan body → result + logs + toggle enabled — 2026-09-12

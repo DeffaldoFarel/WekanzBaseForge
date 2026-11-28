@@ -15,7 +15,7 @@ menghindarkan kebingungan di kemudian hari.
 ## 1. Record File (file ter-attach ke record)
 
 Sudah didokumentasikan di
-[REST API Reference — Upload File](api-reference.md). Ringkasnya:
+[REST API Reference — File](api-reference.md#4-file). Ringkasnya:
 
 ```bash
 # Upload saat membuat record (multipart)
@@ -28,13 +28,16 @@ curl -X POST $BASE/api/p/:pid/collections/posts/records \
 GET $BASE/api/files/:pid/posts/:recordId/foto.jpg
 ```
 
-Thumbnail (bila field type `image`): tambahkan `?thumb=100x100`.
+* Field harus bertipe `file`. Opsi field `maxSize` (byte) dan `mimeTypes` membatasi ukuran dan jenis file; batas mutlak server adalah 100 MB per file.
+* Untuk file gambar, tambahkan `?thumb=100x100` untuk thumbnail (lihat [format thumbnail](api-reference.md#thumbnail-gambar-thumbwxh)).
+* Akses URL file mengikuti `viewRule` collection.
+* Saat record dihapus, file-nya ikut dihapus.
 
 ---
 
 ## 2. Bucket File (decoupled storage)
 
-> **M35.** Satu bucket per project, tidak perlu dibuat dulu. File punya `fileId` sendiri
+> Satu bucket per project, tidak perlu dibuat dulu. File punya `fileId` sendiri
 > dan bisa dipakai di mana saja — inilah yang dipakai dashboard untuk lampiran notes.
 
 ### Upload
@@ -87,17 +90,17 @@ Authorization: Bearer <token user>
 DELETE /api/p/:pid/storage/bucket/:fileId
 ```
 
-User biasa hanya bisa menghapus **file miliknya sendiri**.
+End-user hanya dapat menghapus file miliknya sendiri. Admin dapat menghapus file mana pun lewat `DELETE /api/admin/projects/:pid/storage/bucket/:fileId`.
 
 ---
 
-## Autentikasi & batasan
+## Autentikasi dan Batasan
 
-- **Upload / list / delete** butuh token user (Bearer) atau API key (`X-API-Key`).
-- **View URL** (`/api/files/…`) bersifat publik bila rules koleksi mengizinkan; untuk
-  bucket, file bisa diakses siapa pun yang tahu URL-nya — perlakukan URL sebagai rahasia
-  ringan (seperti link Google Drive "anyone with the link").
-- Ukuran & tipe file dibatasi konfigurasi server (lihat Admin API → storage settings).
+- **Upload, list, dan delete** bucket membutuhkan token end-user (Bearer) atau API key. Dengan token end-user, list hanya menampilkan file milik pengguna itu; dengan API key, list menampilkan hingga 100 file terbaru project.
+- Upload ulang dengan `fileId` yang sama menimpa file tersebut, tetapi end-user tidak dapat menimpa file milik pengguna lain (`403`).
+- **File record** (`/api/files/:pid/:collection/...`) mengikuti `viewRule` collection. **File bucket** dapat dibuka siapa pun yang mengetahui URL-nya — perlakukan URL bucket sebagai rahasia ringan, seperti link "siapa pun yang memiliki link".
+- Batas mutlak 100 MB per file. Admin dapat menetapkan kuota storage per project:
+  `GET`/`PUT /api/admin/projects/:pid/storage/quota` dengan body `{ "quotaBytes": 1073741824 }` (`0` = tanpa batas). Upload yang melampaui kuota ditolak.
 
 ## SDK
 

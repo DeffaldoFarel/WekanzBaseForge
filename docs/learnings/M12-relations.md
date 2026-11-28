@@ -2,7 +2,7 @@
 
 > **Konsep yang dipelajari:** relasi antar collection, JOIN dinamis, expand, dan N+1 problem beserta solusinya (batch loading).
 
-## 🎯 Tujuan Milestone
+## Tujuan Milestone
 
 Menghubungkan record antar collection — dan yang terpenting, memahami **N+1 problem**: jebakan performa paling umum di dunia database, beserta solusinya.
 
@@ -17,7 +17,7 @@ await listRecords(db, 'habits', {
 //   expand: { user: { id: 'u1', name: 'Farel' } } }
 ```
 
-## 🧠 Masalah 1: Relasi Itu Apa?
+## Masalah 1: Relasi Itu Apa?
 
 ```
 USERS                HABITS
@@ -33,7 +33,7 @@ USERS                HABITS
 Field `user` di habits menyimpan **id** dari record di collection `users`.
 Inilah "foreign key" — penunjuk antar tabel.
 
-## 🧠 Masalah 2: N+1 Problem ★KONSEP PALING PRAKTIS★
+## Masalah 2: N+1 Problem (konsep paling praktis)
 
 Bayangkan mengambil 10 habits + data user masing-masing:
 
@@ -44,7 +44,7 @@ for (const h of habits) {
   h.user = getRecord('users', h.user);          // N query lagi!
 }
 // 10 habits = 1 + 10 = 11 query!
-// 1000 habits = 1 + 1000 = 1001 query!! 💀
+// 1000 habits = 1 + 1000 = 1001 query!!
 ```
 
 ### Cara BENAR (batch loading):
@@ -53,13 +53,13 @@ const habits = listRecords('habits');            // 1 query
 const userIds = habits.map(h => h.user);         // ['u1','u1','u2',...]
 const users = getUsersWhereIdIn(unique(userIds)); // 1 query SAJA!
 // gabungkan di memori
-// Total: 2 query — tidak peduli 10 atau 1000 habits! ✨
+// Total: 2 query — tidak peduli 10 atau 1000 habits!
 ```
 
 **N+1 = 1 query untuk daftar + N query untuk detail masing-masing.**
 Solusinya = kumpulkan semua id dulu, ambil sekaligus dalam SATU query `WHERE id IN (...)`.
 
-## 📐 Yang Dibangun
+## Yang Dibangun
 
 ### 1. Tipe `relation` di field (sudah ada dari M03, sekarang diaktifkan)
 ```typescript
@@ -75,7 +75,7 @@ listRecords(db, 'habits', { expand: 'user.profile' }) // expand bertingkat (M12 
 ### 3. Batch loading untuk menghindari N+1
 Kumpulkan id → satu query IN(...) → petakan kembali.
 
-## 📁 File yang Dibangun
+## File yang Dibangun
 
 ```
 server/src/core/
@@ -86,7 +86,7 @@ docs/learnings/
 └── M12-relations.md
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Field relation menunjuk collection lain
 - [ ] `expand: 'user'` membawa data user di setiap record
@@ -96,7 +96,7 @@ docs/learnings/
 - [ ] Benchmark N+1 vs batch loading terdokumentasi
 - [ ] Test lulus + jurnal diisi
 
-## 📝 Hasil & Aha! Moments
+## Hasil & Aha! Moments
 
 ### Bukti N+1 vs Batch Loading (angka nyata)
 
@@ -113,7 +113,7 @@ Kode N+1 TAMPAK natural: ambil daftar, lalu ambil detail masing-masing.
 Ia bahkan bekerja dengan benar! Masalahnya baru muncul saat data membesar
 — dan saat itu, aplikasi sudah lambat di production tanpa sebab jelas.
 N+1 adalah contoh sempurna "bug performa yang menyamar sebagai kode biasa".
-Sekarang aku tahu mencarinya: loop yang berisi query = 🚩 tanda bahaya.
+Sekarang aku tahu mencarinya: loop yang berisi query = tanda bahaya.
 
 ### Aha! #2 — Solusinya bukan "lebih cepat", melainkan "lebih sedikit"
 Batch loading tidak membuat SATU query jadi lebih cepat — ia mengurangi
@@ -135,18 +135,18 @@ nested expand dan struktur fleksibel, menggabungkan di aplikasi lebih
 mudah dikontrol daripada membangun JOIN rekursif yang rumit. Ada lebih
 dari satu cara benar menghubungkan data.
 
-### 🎉 FASE SQL DATABASE — 100% TUNTAS (M01-M07 + M12)!
+### FASE SQL DATABASE — 100% TUNTAS (M01-M07 + M12)!
 Dengan relations, fase database benar-benar lengkap:
-- penyimpanan & query ✓
-- skema & meta ✓
-- filter & parser ✓
-- CRUD generik ✓
-- index & performa ✓
-- transaksi & durability ✓
-- relasi & expand ✓
+- penyimpanan & query
+- skema & meta
+- filter & parser
+- CRUD generik
+- index & performa
+- transaksi & durability
+- relasi & expand
 
 ### Jembatan ke fase AUTH (M08-M11)
 Database sudah utuh. Sekarang saatnya melindunginya: siapa yang boleh
 mengakses data ini? Dimulai dari M08 — password hashing.
 
-## ✅ Status: SELESAI (4/4 test M12, 66/66 total) — 2026-09-11
+## Status: SELESAI (4/4 test M12, 66/66 total) — 2026-09-11

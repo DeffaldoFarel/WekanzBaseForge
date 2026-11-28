@@ -4,14 +4,14 @@
 > oleh satu pun route adalah fitur yang **tidak ada** dari sudut pandang klien.
 > Milestone ini membuka "pintu REST" untuk dua modul yatim tersebut.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Audit gap (2026-09-15) menemukan dua modul di `server/src/core/` yang
 diekspor, punya test hijau, tetapi **diimpor oleh 0 file**:
 
 ```
-🚨 aggregates.ts  → diimpor oleh 0 file  (D7 ditandai ✅ di README)
-🚨 relations.ts   → diimpor oleh 0 file  (D2/D6 ditandai ✅ di README)
+ aggregates.ts  → diimpor oleh 0 file  (D7 ditandai [OK] di README)
+ relations.ts   → diimpor oleh 0 file  (D2/D6 ditandai [OK] di README)
 ```
 
 Semua 19 modul core lain punya minimal 1 importer. Dua ini hanya dipanggil
@@ -30,7 +30,7 @@ GET /api/admin/projects/:pid/collections/books/aggregate?function=sum&field=harg
 
 ```
 GET /api/admin/projects/:pid/collections/books/records?expand=author
-→ HTTP 200 ✅
+→ HTTP 200 [OK]
   { "judul": "Bumi", "author": "kdv7nuhqo0mer0x" }   ← tidak ada key "expand"
 ```
 
@@ -59,7 +59,7 @@ Efek ke klien tetap sama: opsi dibuang diam-diam, status 200, klien mengira
 berhasil. Pola kegagalan ini sama dengan bug `addPlatform` di Wekanz
 Dashboard: **gagal senyap lebih mahal daripada error keras.**
 
-## 🧠 Desain
+## Desain
 
 ### Kontrak REST agregasi
 
@@ -129,7 +129,7 @@ IN (...)` **tanpa** mengecek `viewRule` koleksi target. Untuk M19 ini
 diterima apa adanya (sama seperti perilaku PocketBase), tetapi dicatat
 sebagai batasan yang diketahui — bukan diklaim aman.
 
-## 📁 File yang Berubah
+## File yang Berubah
 
 | File | Perubahan |
 |---|---|
@@ -142,7 +142,7 @@ sebagai batasan yang diketahui — bukan diklaim aman.
 | `dashboard/.../database/` | panel agregasi di Database Studio |
 | `README.md` | koreksi klaim D7/D6/D2 + jumlah test |
 
-## ✅ Checklist
+## Checklist
 
 - [ ] `AggregateOptions` menerima `reqCtx` dan menerapkan `listRule`
 - [ ] Route `GET .../collections/:name/aggregate` (admin)
@@ -159,7 +159,7 @@ sebagai batasan yang diketahui — bukan diklaim aman.
 - [ ] README dikoreksi (D7, D6, D2, jumlah test)
 - [ ] Suite penuh hijau, jumlah dilaporkan
 
-## 🧪 Rencana Bukti
+## Rencana Bukti
 
 Bukan "test hijau" saja — audit ini lahir justru karena test hijau menutupi
 fitur yang tidak tersambung. Maka bukti M19 harus mencakup:
@@ -272,7 +272,7 @@ jujur.
 - `dashboard/components/AggregatePanel.tsx` — query builder (function, field,
   group by, filter), live request preview, kartu hasil skalar, dan daftar grup
   dengan bar proporsional.
-- Tab baru `🧮 Aggregations` di Database Studio, di antara API Rules dan
+- Tab baru ` Aggregations` di Database Studio, di antara API Rules dan
   Export / Import.
 
 ### Bukti dari browser sungguhan (bukan hanya build hijau)

@@ -1,181 +1,191 @@
-# 🚀 Getting Started
+# Getting Started
 
-Panduan ini memandu Anda mulai dari persiapan lingkungan hingga menjalankan backend dan dashboard BaseForge di mesin lokal Anda.
+Panduan ini membawa Anda dari instalasi hingga menjalankan backend dan dashboard BaseForge di mesin lokal.
 
 ---
 
-## 📋 Prasyarat Sistem
+## Prasyarat
 
-BaseForge dirancang seringan mungkin tanpa perlu database eksternal. Namun, karena BaseForge memanfaatkan modul bawaan terbaru Node.js yaitu `node:sqlite`, pastikan versi Node.js Anda memenuhi syarat:
+BaseForge tidak membutuhkan database eksternal. Karena memakai modul bawaan `node:sqlite`, versi Node.js harus memenuhi syarat berikut:
 
-* **Node.js**: Versi **`>= 22.5.0`** (Wajib, unduh di [nodejs.org](https://nodejs.org))
-* **npm**: Versi **`>= 10.0.0`** (otomatis terpasang bersama Node.js)
-* **OS**: Linux, macOS, atau Windows 10/11 (64-bit / ARM64)
+* **Node.js** `>= 22.5.0` ([nodejs.org](https://nodejs.org))
+* **npm** `>= 10` (terpasang bersama Node.js)
+* **OS** Linux, macOS, atau Windows 10/11 (x64 / ARM64)
 
-Verifikasi versi Anda di terminal:
 ```bash
-node -v   # harus v22.5.0 atau lebih baru
+node -v   # v22.5.0 atau lebih baru
 npm -v    # v10.x atau lebih baru
 ```
 
 ---
 
-## 📦 1. Clone & Instalasi
+## 1. Clone dan Instalasi
 
-BaseForge menggunakan struktur **npm workspaces**, sehingga Anda dapat menginstall dependensi untuk backend dan frontend dashboard sekaligus dalam satu perintah:
+Repositori memakai **npm workspaces**, sehingga satu perintah memasang dependensi server, dashboard, dan SDK sekaligus:
 
 ```bash
-# Clone repositori
 git clone https://github.com/DeffaldoFarel/WekanzBaseForge.git
 cd WekanzBaseForge
-
-# Install seluruh dependencies (server + dashboard)
 npm install
 ```
 
 ---
 
-## ⚡ 2. Menjalankan Service
+## 2. Menjalankan Service
 
-Jalankan server backend dan dashboard web di dua terminal terpisah:
+Jalankan server dan dashboard di dua terminal terpisah.
 
-### Terminal 1: Backend Server API
+**Terminal 1 — API server**
+
 ```bash
 npm run dev:server
 ```
-* Backend akan aktif di **`http://localhost:5100`**
-* Tes kesehatan server: `http://localhost:5100/api/health`
-* Saat dijalankan pertama kali, server akan otomatis membuat direktori `data/` dan menginisialisasi database platform.
 
-### Terminal 2: Admin Dashboard (Next.js)
+* API aktif di `http://localhost:5100`.
+* Cek kesehatan: `http://localhost:5100/api/health`.
+* Pada start pertama, server membuat folder data dan database platform secara otomatis.
+
+**Terminal 2 — Dashboard (Next.js)**
+
 ```bash
 npm run dev:dashboard
 ```
-* Dashboard web akan aktif di **`http://localhost:7701`**
+
+* Dashboard aktif di `http://localhost:7701`.
 
 ---
 
-## 🔐 3. Login Admin Pertama Kali
+## 3. Membuat Akun Admin Pertama
 
-Buka browser Anda dan kunjungi **`http://localhost:7701`**.
+Tidak ada kredensial admin bawaan. Pada instalasi baru:
 
-Gunakan kredensial pengembang bawaan (*default development credentials*):
-* **Email:** `admin@baseforge.local`
-* **Password:** `admin123`
+1. Buka `http://localhost:7701`. Dashboard otomatis mengarahkan ke halaman setup `/signup`.
+2. Isi email dan password, lalu buat akun admin.
+3. Setelah admin pertama dibuat, endpoint setup terkunci permanen (`403 SETUP_COMPLETED`). Login berikutnya melalui `/login`.
 
-Setelah berhasil login, Anda akan masuk ke halaman konsol utama untuk membuat project pertama Anda!
+Password admin disimpan sebagai hash scrypt di `platform.db`. Bila lupa password, reset secara offline dengan CLI (butuh akses ke filesystem server):
+
+```bash
+cd server
+npm run cli -- reset-admin-password --email admin@example.com
+```
+
+Sesi admin disimpan di memori server dan berlaku 24 jam; restart server mengharuskan login ulang.
 
 ---
 
-## ⚙️ 4. Konfigurasi Environment (`.env`)
+## 4. Konfigurasi Environment
 
-Secara *default*, BaseForge siap berjalan tanpa file `.env`. Jika Anda ingin mengubah port, kredensial admin, atau mengaktifkan Redis, lakukan konfigurasi berikut:
+BaseForge siap berjalan tanpa konfigurasi tambahan. Untuk mengubah port, lokasi data, atau mengaktifkan layanan opsional, gunakan environment variable.
 
-### Konfigurasi Server (`server/.env`)
-Salin file contoh di folder `server/`:
+> **Penting:** server membaca konfigurasi dari environment variable proses. File `server/.env` **tidak dimuat otomatis** (tidak ada dotenv). Set variabel di shell sebelum menjalankan server, atau gunakan `EnvironmentFile=` pada unit systemd di produksi (lihat [Production Deployment](./deployment.md)). `server/.env.example` adalah daftar referensi lengkap.
+
+Contoh di shell:
+
 ```bash
-cp server/.env.example server/.env
+# bash / zsh
+export JWT_SECRET="string-acak-yang-panjang"
+npm run dev:server
 ```
 
-Buka `server/.env` dan sesuaikan nilainya:
-```bash
-# Port backend server (default: 5100)
-PORT=5100
-
-# Kredensial Login Admin Dashboard
-ADMIN_EMAIL=admin@domainanda.com
-ADMIN_PASSWORD=password-rahasia-anda
-
-# Secret Key untuk Enkripsi JWT Access Token End-User
-# (Wajib diganti saat deploy ke server produksi)
-JWT_SECRET=rahasia-string-acak-dan-panjang
-
-# Secret Key untuk Enkripsi Client Secret OAuth2 & Password SMTP (M10/M23)
-# (Opsional — fallback ke JWT_SECRET jika kosong)
-# OAUTH_SECRET=rahasia-lain-acak-dan-panjang
-
-# SMTP Mail Service — Verifikasi Email & Reset Password (M23)
-# Tanpa konfigurasi ini, email masuk ke DEV OUTBOX (dashboard Settings → Outbox)
-# — link verifikasi/reset tetap berfungsi untuk development.
-# SMTP_HOST=smtp.gmail.com
-# SMTP_PORT=587
-# SMTP_USER=you@gmail.com
-# SMTP_PASS=app-password-dari-google
-# SMTP_SECURE=false
-# MAIL_FROM=BaseForge <no-reply@baseforge.local>
-
-# Redis URL untuk Rate Limiter (Opsional)
-# Kosongkan jika ingin menggunakan in-memory rate limiter bawaan
-# REDIS_URL=redis://127.0.0.1:6379
-
-# Folder Penyimpanan Database & Files (default: ../data)
-# DATA_DIR=../data
+```powershell
+# PowerShell
+$env:JWT_SECRET = "string-acak-yang-panjang"
+npm run dev:server
 ```
 
-### Konfigurasi Dashboard (`dashboard/.env.local`)
-Jika backend server Anda berjalan di port atau domain yang berbeda:
-```bash
-cp dashboard/.env.example dashboard/.env.local
-```
-Isi dengan URL backend API Anda:
+### Variabel server
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `PORT` | `5100` | Port API server. |
+| `NODE_ENV` | — | `production` mengaktifkan pemeriksaan keamanan: server **menolak start** tanpa `JWT_SECRET`, dan CORS hanya mengizinkan origin di `CORS_ALLOWED_ORIGINS`. |
+| `JWT_SECRET` | dev constant | Kunci tanda tangan access token end-user. **Wajib** di produksi. |
+| `OAUTH_SECRET` | turunan `JWT_SECRET` | Kunci enkripsi client secret OAuth, secret MFA, dan kredensial SMTP. Disarankan diisi terpisah di produksi. |
+| `DATA_DIR` | `../data` | Lokasi `platform.db` dan database per project. Relatif terhadap working directory server. |
+| `STORAGE_DIR` | `./data/storage` | Lokasi file upload (backend local disk). Relatif terhadap working directory server. |
+| `BACKUP_DIR` | `./data/backups` | Lokasi file backup. Relatif terhadap working directory server. |
+| `REDIS_URL` | — | Redis untuk rate limiter persisten. Tanpa ini, rate limiter memakai memori. |
+| `CORS_ALLOWED_ORIGINS` | `*` di luar produksi | Daftar origin (dipisah koma) yang boleh mengakses API dari browser. |
+| `TRUST_PROXY` | `false` | Set `true` hanya bila semua request melewati reverse proxy tepercaya yang menulis `X-Forwarded-For`. |
+| `PUBLIC_BASE_URL` | — | Origin publik server, dipakai untuk link email dan callback OAuth. |
+| `AUTH_REDIRECT_ORIGINS` | — | Daftar origin yang boleh menjadi tujuan `redirect_to` (email dan OAuth). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE`, `MAIL_FROM` | — | SMTP untuk email verifikasi dan reset password. Bisa juga diatur dari dashboard. |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PREFIX` | — | Backend storage S3-compatible. Bisa juga diatur dari dashboard. |
+| `WEBHOOK_ALLOW_PRIVATE` | `false` | Izinkan webhook ke alamat privat/loopback. Hanya untuk development. |
+
+> **Catatan lokasi data:** `DATA_DIR` default-nya relatif ke *parent* working directory, sedangkan `STORAGE_DIR` dan `BACKUP_DIR` relatif ke working directory itu sendiri. Saat server dijalankan dari folder `server/`, database berada di `data/` (root repo), sementara file upload dan backup berada di `server/data/`. Di produksi, set ketiganya ke path absolut di bawah satu folder agar backup dan migrasi server mudah.
+
+### Variabel dashboard
+
+Bila API berjalan di alamat lain, buat `dashboard/.env.local` (Next.js membaca file ini otomatis):
+
 ```bash
 NEXT_PUBLIC_BASEFORGE_API=http://localhost:5100
 ```
 
+Nilai ini dibundel ke JavaScript client saat build, jadi set sebelum `npm run build:dashboard`.
+
 ---
 
-## 🧩 5. Fitur Opsional Pasca-Install
+## 5. Fitur Opsional
 
-### A. OAuth2 Social Login (Google / GitHub)
-1. Buat OAuth App di [Google Cloud Console](https://console.cloud.google.com/apis/credentials) atau [GitHub Developer Settings](https://github.com/settings/developers).
-2. Daftarkan Redirect URI yang ditampilkan di dashboard: **Project → Auth (sidebar) → copy Redirect URI**.
-3. Isi Client ID & Client Secret di halaman yang sama, lalu klik **Test Flow** untuk mencoba.
-4. Aplikasi Anda tinggal mengarahkan user ke `/api/p/{projectId}/auth/oauth/google/authorize` — detail alur ada di [API Reference § OAuth2](./api-reference.md).
+### OAuth2 social login
 
-### B. Email Service (Verifikasi & Reset Password)
-1. Buka **Settings (ikon gear di navbar dashboard)**.
-2. Isi SMTP Host/Port/User/Password — atau set env `SMTP_HOST` dst.
+Provider yang didukung: Google, GitHub, Microsoft, Discord, GitLab, dan Facebook. Apple tersedia sebagai stub dan belum dapat dipakai.
+
+1. Buat OAuth app di konsol developer provider.
+2. Di dashboard, buka **Project → Auth → OAuth Providers**, salin **Redirect URI** provider tersebut, dan daftarkan di konsol provider.
+3. Isi Client ID dan Client Secret, lalu aktifkan provider.
+4. Arahkan pengguna ke `/api/p/:pid/auth/oauth/:provider/authorize`. Detail alur ada di [REST API Reference](./api-reference.md).
+
+### Email (verifikasi dan reset password)
+
+1. Buka **Settings** (ikon gear di navbar dashboard).
+2. Isi host, port, user, dan password SMTP — atau set variabel `SMTP_*`.
 3. Klik **Send Test** untuk memverifikasi koneksi.
-4. Tanpa SMTP: semua email masuk **Dev Outbox** (tampilan di halaman yang sama) — link verifikasi & reset tetap bisa diklik untuk development.
 
-### C. Usage Statistics (Request & Bandwidth)
-Otomatis aktif — buka **Overview project** untuk melihat kartu statistik + grafik 14 hari. Endpoint API: `GET /api/admin/projects/{id}/stats`.
+Tanpa SMTP, semua email masuk ke **Dev Outbox** di halaman yang sama; link verifikasi dan reset tetap dapat dipakai untuk development.
+
+### Statistik penggunaan
+
+Aktif otomatis. Halaman **Overview** project menampilkan jumlah request dan bandwidth 14 hari terakhir. Endpoint: `GET /api/admin/projects/:pid/stats`.
 
 ---
 
-## 📁 6. Struktur Folder
+## 6. Struktur Folder
 
 ```text
 WekanzBaseForge/
-├── package.json             ← Root package.json (NPM Workspaces)
-├── server/                  ← Backend core server (Node.js + TypeScript)
+├── package.json          Root (npm workspaces)
+├── server/               API server (Node.js + TypeScript)
 │   ├── src/
-│   │   ├── api/             ← HTTP route handlers (admin, public, auth, storage, realtime)
-│   │   ├── auth/            ← Password hashing (scrypt), JWT (jose), rate limiter (ioredis)
-│   │   ├── core/            ← Database engine, query parser, schema, storage, V8 functions
-│   │   └── platform/        ← Registry multi-project & admin auth
-│   ├── tests/               ← 363 unit & integration automated tests
-│   └── package.json
-├── dashboard/               ← Admin UI Console (Next.js 15, React 19, Tailwind)
-│   ├── app/                 ← App router pages (login, projects, collections, auth, functions)
-│   └── package.json
-├── data/                    ← SEMUA DATA TERSIMPAN DI SINI (di-ignore oleh git)
-│   ├── platform.db          ← Database registry platform & akun admin
-│   └── projects/            ← Folder per-project (terisolasi total)
-│       └── <project_id>/
-│           ├── data.db      ← SQLite database project
-│           └── storage/     ← File-file upload milik project
-└── docs/                    ← Dokumentasi resmi & jurnal arsitektur
+│   │   ├── api/          Route handler HTTP (admin, public, auth, storage, realtime, ...)
+│   │   ├── auth/         Password (scrypt), JWT (jose), OAuth, MFA, rate limiter
+│   │   ├── core/         Engine database, query parser, rules, storage, functions, scheduler
+│   │   ├── platform/     Platform database, autentikasi admin
+│   │   └── cli/          CLI `baseforge`
+│   └── tests/            Test otomatis (node:test)
+├── dashboard/            Admin console (Next.js 15, React 19, Tailwind)
+├── packages/client/      SDK TypeScript @wekanz/baseforge
+├── docs/                 Dokumentasi dan jurnal arsitektur
+└── data/                 DATA_DIR default (diabaikan git)
+    ├── platform.db       Registry project dan akun admin
+    └── projects/
+        └── <projectId>/
+            └── data.db   Database SQLite project
 ```
+
+File upload dan backup disimpan di `STORAGE_DIR` dan `BACKUP_DIR` (lihat tabel variabel di atas).
 
 ---
 
-## 🧪 7. Menjalankan Automated Tests
-
-BaseForge memiliki test suite komprehensif berisi **363 pengujian otomatis** untuk memverifikasi keamanan SQL injection, isolasi data, transaksi WAL, pembatasan rate limit, sandbox eksekusi fungsi, OAuth2 flow, email tokens, dan usage metrics:
+## 7. Menjalankan Test
 
 ```bash
-# Menjalankan seluruh test dari root
-npm test
+npm test            # test server
+npm run test:client # test SDK
+npm run test:all    # keduanya
 ```
-Semua test dieksekusi menggunakan test runner bawaan Node (`node:test`) tanpa dependensi framework testing luar.
+
+Test memakai runner bawaan Node (`node:test`) tanpa framework tambahan, dan mencakup keamanan query, isolasi data antar project, transaksi, rate limit, sandbox function, alur OAuth, token email, dan metrik.

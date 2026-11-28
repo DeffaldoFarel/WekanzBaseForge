@@ -1,72 +1,72 @@
-# 💾 Backup & Restore
+# Backup & Restore
 
-BaseForge membuat backup lewat **VACUUM INTO** — sebuah snapshot file SQLite
-yang **bisa dibuka independen**, bukan dump teks. Artinya restore adalah
-mengganti file `data.db` project dengan file backup, bukan menjalankan ulang
-SQL.
+BaseForge membuat backup dengan **`VACUUM INTO`**: hasilnya adalah file SQLite utuh yang dapat dibuka langsung, bukan dump teks. Restore berarti mengganti file `data.db` project dengan file backup, bukan menjalankan ulang SQL.
 
-## Membuat backup
+---
 
-```
-POST /api/admin/projects/:pid/backup/run
-```
+## Membuat Backup
 
-Backup tersimpan di `<DATA_DIR>/backups/<projectId>/<timestamp>.db` (lihat
-`backupScheduler.ts`). Endpoint `GET .../backup/list` dan
-`GET .../backup/download/:filename` tersedia untuk mengelola dan mengambilnya.
+* **Manual:** tombol **Backup Now** pada kartu **Backups** di halaman Overview project, atau `POST /api/admin/projects/:pid/backup/run`.
+* **Terjadwal:** pilih **Daily** atau **Weekly** beserta jumlah retensi (1–30) di kartu yang sama, atau lewat `PUT /api/admin/projects/:pid/backup/config`. Backup terlama dihapus otomatis saat retensi terlampaui.
 
-> **Prinsip:** backup yang belum pernah dibuktikan bisa dibuka adalah harapan,
-> bukan backup. Jalankan latihan restore (di bawah) secara berkala — test
-> `ops-1-2-3-hardening.test.ts` membuktikan sebuah backup benar-benar bisa
-> dibuka dan datanya utuh setelah dipulihkan.
+File backup tersimpan di `<BACKUP_DIR>/<projectId>/<timestamp>.db`, disertai file metadata `.json`. Default `BACKUP_DIR` adalah `./data/backups` relatif terhadap working directory server. Gunakan `GET .../backup/list` dan `GET .../backup/download/:filename` untuk melihat dan mengunduhnya. Daftar endpoint lengkap ada di [REST API Reference](./api-reference.md#9-backup-terjadwal).
 
-## Prosedur Restore (produksi, `tencentvps1`)
+Backup per project hanya mencakup database project. File upload (`STORAGE_DIR`) dan `platform.db` (akun admin dan daftar project) perlu dicadangkan terpisah — lihat [Production Deployment](./deployment.md#6-backup-dan-pindah-server).
 
-Restore **mengganti seluruh database project** — data sesudah backup akan
-hilang. Lakukan dengan hati-hati.
+> **Prinsip:** backup yang belum pernah dicoba dipulihkan belum dapat dianggap backup. Lakukan latihan restore (di bawah) secara berkala.
 
-1. **Hentikan service** (SQLite tidak boleh ditulis saat file-nya diganti):
+---
+
+## Prosedur Restore
+
+Restore **mengganti seluruh database project**; data yang ditulis setelah backup dibuat akan hilang. Contoh di bawah memakai service systemd `baseforge-server` dan path instalasi `~/WekanzBaseForge` dari panduan deployment — sesuaikan dengan instalasi Anda.
+
+1. **Hentikan server** — file SQLite tidak boleh ditulis saat diganti:
+
    ```bash
-   systemctl --user stop baseforge-server.service
+   systemctl --user stop baseforge-server
    ```
 
-2. **Cadangkan file saat ini** (jaga-jaga bila restore keliru):
+2. **Simpan salinan database saat ini**, untuk berjaga-jaga bila restore keliru:
+
    ```bash
    cp ~/WekanzBaseForge/data/projects/<projectId>/data.db \
       ~/WekanzBaseForge/data/projects/<projectId>/data.db.before-restore
    ```
 
 3. **Salin file backup menggantikan `data.db`:**
+
    ```bash
-   cp ~/WekanzBaseForge/data/backups/<projectId>/<timestamp>.db \
+   cp <BACKUP_DIR>/<projectId>/<timestamp>.db \
       ~/WekanzBaseForge/data/projects/<projectId>/data.db
    ```
 
-4. **Hapus file WAL/SHM sisa** (agar tidak ada state transaksi lama):
+4. **Hapus file WAL dan SHM** yang tersisa, agar tidak ada state transaksi lama:
+
    ```bash
    rm -f ~/WekanzBaseForge/data/projects/<projectId>/data.db-wal \
          ~/WekanzBaseForge/data/projects/<projectId>/data.db-shm
    ```
 
-5. **Nyalakan service & verifikasi:**
+5. **Jalankan server dan verifikasi:**
+
    ```bash
-   systemctl --user start baseforge-server.service
-   curl https://baseforge.wekanz.id/api/health
-   # Login ke dashboard dan cek jumlah record koleksi kunci.
+   systemctl --user start baseforge-server
+   curl https://<domain-anda>/api/health
    ```
 
-6. Bila semua baik, hapus `data.db.before-restore`. Bila keliru, kembalikan
-   file itu dengan langkah 1–5 yang sama (arah sebaliknya).
+   Lalu login ke dashboard dan periksa jumlah record pada collection utama.
 
-## Latihan restore (WAJIB berkala)
+6. Bila semuanya benar, hapus `data.db.before-restore`. Bila keliru, kembalikan file tersebut dengan langkah yang sama.
 
-Jangan tunggu bencana untuk pertama kali menguji restore. Secara berkala:
+---
+
+## Latihan Restore
+
+Uji restore secara berkala, jangan menunggu sampai benar-benar dibutuhkan:
 
 1. Buat backup (`POST .../backup/run`).
-2. Salin file backup ke lokasi sementara, **buka dengan SQLite**, dan baca
-   jumlah record + satu record penanda.
+2. Salin file backup ke lokasi sementara, buka dengan SQLite (mis. `sqlite3` CLI atau DB Browser for SQLite), lalu baca jumlah record dan satu record penanda.
 3. Bandingkan dengan database aktif.
 
-Langkah 2 persis yang dibuktikan test `ops-1-2-3-hardening.test.ts`
-("backup → pulihkan ke DB baru → data utuh"). Bila latihan ini gagal,
-backup Anda tidak berguna — perbaiki sebelum benar-benar dibutuhkan.
+Langkah 2 juga diuji otomatis oleh `server/tests/ops-1-2-3-hardening.test.ts` (backup, pulihkan ke database baru, data utuh). Bila latihan ini gagal, perbaiki proses backup sebelum benar-benar dibutuhkan.

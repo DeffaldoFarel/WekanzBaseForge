@@ -1,12 +1,12 @@
-# Admin API — bentuk body per endpoint
+# Admin API
 
-Referensi ringkas untuk klien yang melakukan provisioning lewat script
-(pola yang diulang setiap aplikasi Wekanz). Semua endpoint di bawah butuh
-header `Authorization: Bearer <adminToken>` dari
-`POST /api/admin/auth/login`.
+Referensi bentuk body endpoint admin, untuk provisioning project lewat script.
+Semua endpoint di bawah membutuhkan header `Authorization: Bearer <adminToken>`.
 
-Dokumen ini lahir dari real-test WekanzDashboard: tiga kontrak di bawah
-sebelumnya hanya bisa dipastikan dengan membaca kode server.
+Token admin diperoleh dari `POST /api/admin/auth/login` dengan body
+`{ "email": "...", "password": "..." }`. Token berlaku 24 jam dan disimpan di
+memori server, sehingga restart server mengharuskan login ulang. Token admin
+**melewati API Rules** — jangan pernah menyematkannya di aplikasi klien.
 
 ---
 
@@ -43,12 +43,8 @@ Kunci tingkat teratas yang diizinkan: **`name`, `type`, `fields`, `indexes`,
 > **`rules` WAJIB bersarang.** Mengirim rule di tingkat teratas
 > (`{ "name": ..., "listRule": ... }`) dibalas **400** dengan pesan
 > `unknown field 'listRule' at top level — did you mean rules.listRule?`
->
-> Sebelum Ops-4, body seperti itu dibalas **201** sementara seluruh rule
-> tersimpan `null` — artinya mode admin, dan end-user tidak bisa mengakses
-> datanya sama sekali.
 
-**Makna nilai rule** (`rules.ts`):
+**Makna nilai rule** (detail di [API Rules](./api-rules.md)):
 
 | Nilai | Arti |
 |---|---|
@@ -94,11 +90,10 @@ Penambahan field saja (`ALTER TABLE ADD COLUMN`).
   dihapus, dan penghapusan ditolak (pakai `PUT` untuk itu).
 - **`rules` TIDAK diterima di sini** → `400` dengan pesan yang menunjuk
   `PATCH /collections/:name/rules` atau `PUT /collections/:name`.
-  Sebelum Ops-4, `rules` di sini dibalas `200` lalu dibuang dalam diam.
 
 ### `PATCH /api/admin/projects/:pid/collections/:name/rules`
 
-Tempat yang benar untuk mengubah rules saja (sejak M11). Field rule yang tidak
+Tempat yang benar untuk mengubah rules saja. Field rule yang tidak
 dikirim dipertahankan.
 
 ```json
@@ -122,16 +117,18 @@ Balasan `{ "collections": [ { name, type, viewQuery, fields, indexes, rules, rec
 
 | Method | Path |
 |---|---|
-| `GET` | `/api/admin/projects/:pid/**auth-users**?page=1&perPage=50` |
+| `GET` | `/api/admin/projects/:pid/auth-users?page=1&perPage=50` |
+| `POST` | `/api/admin/projects/:pid/auth-users` — body `{ email, password, name? }` |
+| `PATCH` | `/api/admin/projects/:pid/auth-users/:uid` — body `{ password }` (set password baru) |
 | `GET` | `/api/admin/projects/:pid/auth-users/:uid` |
 | `DELETE` | `/api/admin/projects/:pid/auth-users/:uid` |
 | `POST` | `/api/admin/projects/:pid/auth-users/:uid/verify` |
 | `POST` | `/api/admin/projects/:pid/auth-users/:uid/disable` — body `{ "disabled": true \| false }` (default `true`) |
 | `POST` | `/api/admin/projects/:pid/auth-users/:uid/mfa-reset` |
 
-> Perhatikan **tanda hubung**: `auth-users`. Bentuk `auth/users` membalas `404`.
+> Perhatikan tanda hubung pada `auth-users`. Bentuk `auth/users` dibalas `404`.
 
-### Custom profile field (Ops-16)
+### Custom profile field
 
 | Method | Path |
 |---|---|
@@ -156,7 +153,7 @@ engine `fieldTypes` yang sama dengan collection biasa.
 - `DELETE` menghapus definisi **dan** kolom fisiknya, sehingga nilai lama tidak
   tertinggal di disk tanpa bisa dijangkau API.
 
-**Menonaktifkan akun (`/disable`, Ops-15)** bersifat *menegakkan*, bukan sekadar
+**Menonaktifkan akun (`/disable`)** bersifat *menegakkan*, bukan sekadar
 menandai: (1) semua refresh token user itu **di-revoke seketika**, (2) login
 password, OAuth, dan penyelesaian MFA menjawab **403 `USER_DISABLED`**,
 (3) refresh ditolak, (4) access token yang sudah terbit **ikut ditolak (401)**
@@ -166,9 +163,8 @@ stream realtime-nya. `{ "disabled": false }` memulihkan login
 tanpa perlu langkah lain; token lama tidak dihidupkan kembali.
 
 Balasan list: **`{ "items": [...], "page", "perPage", "totalItems", "totalPages" }`**
-— kuncinya **`items`**, BUKAN `users`. Salah kunci membuat skrip pembersihan
-terbaca "0 akun" padahal `totalItems > 0` (terjadi nyata saat real-test
-WekanzDashboard, 2026-09-19).
+— kuncinya **`items`**, bukan `users`. Membaca kunci yang salah membuat skrip
+mengira tidak ada akun padahal `totalItems > 0`.
 
 ---
 
@@ -176,15 +172,17 @@ WekanzDashboard, 2026-09-19).
 
 | Method | Path | Body |
 |---|---|---|
-| `POST` | `/api/admin/projects` | `{ "name": "wekanz-dashboard" }` |
-| `GET` | `/api/admin/projects` | — |
+| `POST` | `/api/admin/projects` | `{ "name": "my-app" }` |
+| `GET` | `/api/admin/projects?page=1&perPage=24&search=&sort=newest` | — |
+| `GET` | `/api/admin/projects/:pid` | — |
+| `PATCH` | `/api/admin/projects/:pid` | `{ "name"?, "services"?: { database, auth, storage, functions } }` |
 | `DELETE` | `/api/admin/projects/:pid` | — |
 
 Semua layanan (database, auth, storage, functions) aktif secara default; tidak
 ada langkah aktivasi.
 
-**Storage** tidak punya konsep bucket yang harus dibuat: satu bucket per
-project, direktori `data/projects/<pid>/files/` muncul sendiri saat upload
+**Storage** tidak membutuhkan langkah pembuatan bucket: setiap project memiliki
+satu bucket, dan folder `<STORAGE_DIR>/<pid>/` dibuat otomatis saat upload
 pertama.
 
 ---
@@ -200,7 +198,3 @@ pertama.
 5. Untuk memperbaiki rules pada collection yang sudah ada: `PUT` dengan
    `fields` yang sama persis + `rules`, lalu verifikasi jumlah field tidak
    berubah.
-
-Contoh lengkap yang dipakai di produksi:
-`WekanzDashboard/scripts/migration/baseforge-provision.mjs` +
-`verify-baseforge-phase0.mjs`.

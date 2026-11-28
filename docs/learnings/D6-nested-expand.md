@@ -2,11 +2,11 @@
 
 > **Konsep:** rekursi dalam expand, tetap batch loading di setiap level, dan menghindari N+1 berlapis.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Di M12/D2, expand bekerja untuk 1 level:
 ```typescript
-expand: 'user'   // habit → user ✓
+expand: 'user'   // habit → user [OK]
 ```
 
 Tapi dunia nyata sering butuh lebih dalam:
@@ -17,26 +17,26 @@ expand: 'author.company.country'  // post → author → company → country
 
 Tanpa nested expand, kamu harus mengambil berlapis-lapis secara manual (N+1 berlapis-lapis!).
 
-## 🧠 Tantangan: N+1 Berlapis
+## Tantangan: N+1 Berlapis
 
 ```
 Naif (N+1 di SETIAP level):
   ambil 10 habits          → 1 query
   untuk tiap habit: user   → 10 query (level 1)
   untuk tiap user: profile → 10 query (level 2)
-  Total: 21 query! 💀
+  Total: 21 query!
 
 Batch loading di SETIAP level:
   ambil 10 habits                    → 1 query
   kumpulkan userIds, ambil sekaligus → 1 query (level 1)
   kumpulkan profileIds, ambil lagi   → 1 query (level 2)
-  Total: 3 query — tidak peduli berapa habits! ✨
+  Total: 3 query — tidak peduli berapa habits!
 ```
 
 **Kuncinya: setiap LEVEL melakukan batch loading sendiri**, lalu hasilnya
 dirangkai. Rekursi yang tetap efisien.
 
-## 📐 Desain
+## Desain
 
 `expandRecords` sudah punya fondasi rekursi dari M12 (parameter `restSpec`).
 D6 memastikan:
@@ -45,14 +45,14 @@ D6 memastikan:
 3. Multi-level bekerja untuk single DAN multi relation
 4. Kedalaman wajar (batasi untuk mencegah rekursi tak terkendali)
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 relations.ts    → perkuat rekursi nested + batasi kedalaman
 tests/d6-nested-expand.test.ts → bukti 2-level & 3-level + batch per level
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] `expand: 'a.b'` bekerja (2 level)
 - [ ] `expand: 'a.b.c'` bekerja (3 level)
@@ -61,7 +61,7 @@ tests/d6-nested-expand.test.ts → bukti 2-level & 3-level + batch per level
 - [ ] Kedalaman dibatasi (misal max 5) → lebih dari itu ditolak/diabaikan
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — N+1 bisa bersembunyi di SETIAP level rekursi
 Bug yang kita perbaiki itu halus: expand level 1 sudah batch (1 query),
@@ -82,8 +82,8 @@ Relasi sirkular (a→b→a→b...) bisa membuat expand tak berujung dan hang.
 MAX_EXPAND_DEPTH melindungi dari itu — sistem yang baik menolak bekerja
 tanpa henti pada input patologis, daripada crash atau hang.
 
-### 🎉 D6 SELESAI — expand sekarang rekursif DAN efisien
+### D6 SELESAI — expand sekarang rekursif DAN efisien
 `expand: 'author.profile.city'` bekerja dengan batch loading di setiap
 level. Ini menutup kemampuan relasi BaseForge sepenuhnya.
 
-## ✅ Status: SELESAI (4/4 test D6, 101/101 total) — 2026-09-11
+## Status: SELESAI (4/4 test D6, 101/101 total) — 2026-09-11

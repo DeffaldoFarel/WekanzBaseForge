@@ -38,7 +38,7 @@ GET .../records?search=kopi gayo
 - Collection tanpa field fulltext → param search diabaikan (no crash)
 - deleteCollection → drop FTS table + 3 triggers
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — FTS5 delete-command vs DELETE biasa
 Dokumentasi FTS5 menyarankan special command `INSERT INTO fts(fts, ...)
@@ -64,4 +64,4 @@ Multi-value matching biasanya butuh tabel junction. json_each mengubah
 kolom JSON jadi baris sementara — array matching dalam SATU query tanpa
 JOIN fisik. SQLite JSON1 = senjata tersembunyi.
 
-## ✅ Status: SELESAI — 16/16 test M17, 279/279 total — SQL Database = 100% PocketBase-parity (untuk fitur harian) — 2026-09-12
+## Status: SELESAI — 16/16 test M17, 279/279 total — SQL Database = 100% PocketBase-parity (untuk fitur harian) — 2026-09-12

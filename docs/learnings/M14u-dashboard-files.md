@@ -2,14 +2,14 @@
 
 > **Konsep:** upload file langsung dari dashboard (modal record), preview gambar thumbnail di tabel, dan link download — semuanya memakai API multipart M14a.
 
-## 🎯 Tujuan
+## Tujuan
 
 M14a memberi API upload, tapi admin butuh CARA VISUAL:
 1. **Modal record** punya input file untuk field type `file`
 2. **Tabel data** menampilkan thumbnail (untuk gambar) + link download
 3. Upload tetap lewat endpoint publik yang sama — dashboard hanyalah client
 
-## 📐 Perubahan
+## Perubahan
 
 ```
 lib/api.ts:
@@ -20,11 +20,11 @@ lib/api.ts:
 app/.../[collection]/page.tsx:
   RecordModal: + fileValues state, FieldInput case 'file'
     (input[type=file], multiple utk maxSelect>1, preview existing)
-  Tabel: file field render thumbnail 32px + 📎 link
+  Tabel: file field render thumbnail 32px + link
   FIELD_TYPES (database page): + 'file'
 ```
 
-## 💡 Detail Desain
+## Detail Desain
 
 - **FormData tanpa Content-Type manual** — browser yang set boundary;
   kalau kita set sendiri, boundary hilang dan server gagal parse.
@@ -32,9 +32,9 @@ app/.../[collection]/page.tsx:
   `fileValues` (File baru). Field file TANPA file baru dikirim sebagai
   string nama lama — tidak tertimpa null saat edit record lain.
 - **Thumbnail hanya untuk ekstensi gambar** (png/jpg/gif/webp/avif);
-  file lain hanya 📎 link — konsisten dengan whitelist server.
+  file lain hanya link — konsisten dengan whitelist server.
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — viewRule otomatis melindungi FILE juga
 Verifikasi browser: file di disk bisa di-serve 200 dengan admin token,
@@ -55,4 +55,4 @@ ter-skip). Pelajaran React: controlled input butuh setter prototype +
 dispatchEvent('input') untuk programmatic change yang terdeteksi React.
 Selalu verifikasi state form SEBELUM submit saat testing UI otomatis.
 
-## ✅ Status: SELESAI — verifikasi browser nyata end-to-end — 2026-09-12
+## Status: SELESAI — verifikasi browser nyata end-to-end — 2026-09-12

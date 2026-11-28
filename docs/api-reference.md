@@ -1,414 +1,258 @@
-# 📡 REST API Reference
+# REST API Reference
 
-Dokumentasi ini berisi panduan lengkap endpoint HTTP BaseForge untuk digunakan oleh aplikasi klien (Frontend Web, Mobile Android/iOS, dsb).
-
----
-
-## 🌐 Struktur URL
-
-### 🔑 API Keys (M26) — Server-to-Server Access
-
-Per-project API keys untuk akses backend/cron/integrasi **tanpa login end-user**.
-Buat dari dashboard (project overview → **API Keys**) atau admin API.
-
-* **Header:** `Authorization: Bearer bf_...` **atau** `X-API-Key: bf_...`
-* **Scope:**
-  * `read` — GET endpoints saja (list/view records, aggregate, files)
-  * `write` — semua method (records CRUD, file upload)
-* **Perilaku:** key **melewati (bypass) API Rules** — service-level access
-  seperti `service_role` Supabase. Rate limit terpisah: 300 req/menit per key.
-* **Key penuh hanya muncul sekali** saat dibuat; yang tersimpan di DB hanya
-  hash SHA-256.
-
-```bash
-# Buat (admin)
-curl -X POST http://localhost:5100/api/admin/projects/:pid/api-keys \
-  -H "Authorization: Bearer <adminToken>" \
-  -d '{"name": "production-backend", "scope": "write"}'
-
-# Pakai (end-user API — rules dilewati)
-curl -H "Authorization: Bearer bf_xxx..." \
-  http://localhost:5100/api/p/:pid/collections/posts/records
-```
-
-Admin endpoints: `GET .../api-keys` (list masked + usage),
-`DELETE .../api-keys/:id` (revoke). Key **tidak berlaku** untuk flow
-end-user (`/auth/*`).
+Referensi endpoint HTTP BaseForge untuk aplikasi klien (web, mobile, atau backend). Endpoint admin untuk provisioning dibahas terpisah di [Admin API](./admin-api.md).
 
 ---
 
-> 🚫 **Dihapus pada 2026-09-19 (Tahap 4 konsolidasi auth).**
-> Endpoint auth-collection (`POST /api/p/:pid/collections/:name/auth-with-password`,
-> `auth-refresh`, `auth-logout`) **sudah tidak ada** dan kini mengembalikan 404.
-> Autentikasi end-user hanya lewat platform auth:
->
-> | Lama (hilang) | Sekarang |
-> |---|---|
-> | `collections/:name/auth-with-password` | `POST /api/p/:pid/auth/login` |
-> | `collections/:name/auth-refresh` | `POST /api/p/:pid/auth/refresh` |
-> | `collections/:name/auth-logout` | `POST /api/p/:pid/auth/logout` |
->
-> Collection bertipe `auth` **tetap didukung** — CRUD record-nya normal dan
-> `password_hash` tetap disaring dari respons. Yang hilang hanya jalur login
-> lewat collection.
+## Ringkasan
 
----
+### Base URL
 
-Setiap project di BaseForge memiliki ID unik (`:pid`). Semua endpoint untuk aplikasi klien Anda berakar pada prefiks `/api/p/:pid`:
+Semua endpoint aplikasi klien berada di bawah prefiks project:
 
 ```text
 http://localhost:5100/api/p/<PROJECT_ID>/...
 ```
 
-*Contoh Project ID:* `q9tylwaruigffwr`
+`<PROJECT_ID>` (ditulis `:pid` di dokumen ini) terlihat di halaman Overview project pada dashboard.
+
+### Autentikasi
+
+| Pemanggil | Header | API Rules |
+|---|---|---|
+| Anonim | — | Berlaku. Kondisi yang merujuk `@request.auth` selalu bernilai salah. |
+| End-user | `Authorization: Bearer <accessToken>` | Berlaku. |
+| API key project | `Authorization: Bearer bf_...` atau `X-API-Key: bf_...` | **Dilewati** (akses tingkat layanan). |
+| Admin | `Authorization: Bearer <adminToken>` | **Dilewati**. |
+
+Token yang tidak valid, kedaluwarsa, atau milik akun yang dinonaktifkan dibalas `401` — tidak diturunkan diam-diam menjadi anonim.
+
+### API keys
+
+API key per project dipakai untuk backend, cron, atau integrasi tanpa login end-user. Buat dari halaman Overview project di dashboard, atau lewat Admin API:
+
+```bash
+curl -X POST http://localhost:5100/api/admin/projects/:pid/api-keys \
+  -H "Authorization: Bearer <adminToken>" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "production-backend", "scope": "write"}'
+```
+
+* **Scope** `read` hanya mengizinkan request `GET` (list, view, aggregate, file). Scope `write` mengizinkan semua method pada records dan file.
+* Nilai key penuh hanya ditampilkan sekali saat dibuat; server hanya menyimpan hash SHA-256.
+* Rate limit: 300 request per menit per key.
+* API key **tidak** berlaku untuk endpoint auth end-user (`/auth/*`).
+* Kelola dengan `GET /api/admin/projects/:pid/api-keys` (daftar tersamar beserta penggunaan) dan `DELETE /api/admin/projects/:pid/api-keys/:keyId` (cabut).
 
 ---
 
-## 🔐 1. Authentication (End-User Auth)
+## 1. Autentikasi End-User
 
-BaseForge menyediakan sistem autentikasi lengkap berbasis **JWT (jose) + Persisted Refresh Tokens** dengan hashing kata sandi `scrypt`.
+BaseForge memakai access token JWT (HS256, berlaku 15 menit) dan refresh token yang disimpan di database. Password di-hash dengan scrypt.
 
-### A. Register User
-Mendaftarkan akun baru untuk aplikasi Anda (otomatis login dan menghasilkan token):
+### Register
 
-* **Method:** `POST`
-* **URL:** `/api/p/:pid/auth/register`
-* **Headers:** `Content-Type: application/json`
-* **Body:**
-  ```json
-  {
+`POST /api/p/:pid/auth/register` — mendaftarkan akun baru dan langsung menerbitkan token.
+
+```json
+{
+  "email": "budi@example.com",
+  "password": "PasswordKuat123!",
+  "name": "Budi Santoso"
+}
+```
+
+Respons `201 Created`:
+
+```json
+{
+  "user": {
+    "id": "7nd6z9x3wkbys22",
     "email": "budi@example.com",
-    "password": "PasswordKuat123!",
-    "name": "Budi Santoso"
-  }
-  ```
-* **Response (201 Created):**
-  ```json
-  {
-    "user": {
-      "id": "7nd6z9x3wkbys22",
-      "email": "budi@example.com",
-      "name": "Budi Santoso",
-      "verified": false,
-      "created": "2026-09-12T16:56:24.312Z"
-    },
-    "accessToken": "eyJhbGciOiJIUzI1NiIs...",
-    "refreshToken": "7a8b9c...",
-    "expiresIn": 900
-  }
-  ```
-
-### B. Login User
-Masuk dengan email dan kata sandi:
-
-* **Method:** `POST`
-* **URL:** `/api/p/:pid/auth/login`
-* **Body:**
-  ```json
-  {
-    "email": "budi@example.com",
-    "password": "PasswordKuat123!"
-  }
-  ```
-* **Response (200 OK):** Mengembalikan payload user dan token yang sama seperti register.
-* **Custom profile field (Ops-16):** bila admin mendefinisikan field profil
-  (lihat *Admin API → auth-fields*), objek `user` membawa kunci tambahan
-  `profile`:
-  ```jsonc
-  { "user": { "id": "…", "email": "…", "name": "…", "profile": { "bio": "halo", "tier": "free" } } }
-  ```
-  Kunci `profile` **dihilangkan sepenuhnya** bila project belum mendefinisikan
-  field apa pun — respons tetap identik dengan sebelum Ops-16, sehingga klien
-  lama tidak perlu diubah. Nilai dikirim saat register lewat body `profile`,
-  dan diubah lewat `PATCH /auth/me` (`{ "profile": { … } }`); field yang
-  ditandai admin sebagai *admin-only* membalas **403 `FIELD_NOT_EDITABLE`**.
-* **Response (401 `INVALID_CREDENTIALS`):** email tidak terdaftar **atau** password salah — pesan sengaja seragam agar endpoint ini tidak menjadi oracle keberadaan akun.
-* **Response (403 `USER_DISABLED`):** kredensial benar, tetapi akun dinonaktifkan admin (lihat *Admin API → auth-users → disable*). Dibedakan dari 401 supaya klien bisa menampilkan "akun dinonaktifkan" alih-alih "password salah". Password yang salah pada akun disabled tetap 401.
-* *Keamanan:* Dilindungi rate limiter anti-brute force (maksimum 10 percobaan per menit).
-
-### C. Refresh Token
-Mendapatkan access token baru tanpa mengharuskan pengguna login ulang:
-
-* **Method:** `POST`
-* **URL:** `/api/p/:pid/auth/refresh`
-* **Body:**
-  ```json
-  {
-    "refreshToken": "7a8b9c..."
-  }
-  ```
-* **Response (200 OK):**
-  ```json
-  {
-    "accessToken": "eyJhbGciOiJIUzI1NiIs...",
-    "refreshToken": "8b9c0d...",
-    "expiresIn": 900
-  }
-  ```
-* **Response (401 `INVALID_REFRESH`):** token tidak dikenal, sudah dipakai/di-revoke (termasuk setelah admin menonaktifkan akun — semua refresh token user itu di-revoke), atau expired.
-* **Response (403 `USER_DISABLED`):** akun dinonaktifkan tetapi refresh token-nya masih tercatat aktif (jalur yang melewati Admin API, mis. flag diubah lewat SQL langsung). Lapis kedua; jalur normal sudah tertangkap 401 di atas.
-
-> **Jendela yang diakui:** access token adalah JWT stateless (TTL 15 menit). Setelah admin menonaktifkan akun, access token yang **sudah terbit** tetap diterima sampai expired — yang dipastikan tertutup adalah *perpanjangan* sesi (refresh) dan login baru. Perilaku ini sama dengan Supabase; kalau aplikasi Kakak butuh pemutusan seketika, pendekkan TTL atau cek `disabled` di sisi aplikasi.
-
-### D. Get Current User Profile (`/me`)
-Mendapatkan data pengguna yang sedang login dari bearer token:
-
-* **Method:** `GET`
-* **URL:** `/api/p/:pid/auth/me`
-* **Headers:** `Authorization: Bearer <accessToken>`
-* **Response (200 OK):**
-  ```json
-  {
-    "user": {
-      "id": "7nd6z9x3wkbys22",
-      "email": "budi@example.com",
-      "name": "Budi Santoso",
-      "verified": false,
-      "created": "2026-09-12T16:56:24.312Z"
-    }
-  }
-  ```
-
-### E. Update Own Profile (`PATCH /me`)
-Mengubah field profil milik pengguna yang sedang login:
-
-* **Method:** `PATCH`
-* **URL:** `/api/p/:pid/auth/me`
-* **Headers:** `Authorization: Bearer <accessToken>`
-* **Body (semua field opsional):**
-  ```json
-  {
     "name": "Budi Santoso",
-    "avatarUrl": "https://cdn.example.com/avatar.png"
-  }
-  ```
-* **Semantik partial update:**
-  * Field yang **tidak dikirim** → tidak tersentuh.
-  * Field bernilai **`null`** → dikosongkan.
-  * Body **`{}`** → no-op, tetap `200`.
-* **Field yang DITOLAK (`400 BAD_REQUEST`):** `email`, `password`, `verified`,
-  `disabled`, `id`. Masing-masing punya jalur terverifikasi sendiri dan tidak
-  boleh diubah lewat endpoint ini.
-* **Batas:** `name` maks 255 karakter, `avatarUrl` maks 2048 karakter.
-* **Response (200 OK):** bentuk sama dengan `GET /me`.
-
-### F. Logout (Revoke Token)
-Mematikan refresh token agar tidak bisa digunakan kembali:
-
-* **Method:** `POST`
-* **URL:** `/api/p/:pid/auth/logout`
-* **Headers:** `Authorization: Bearer ***
-* **Body:**
-  ```json
-  {
-    "refreshToken": "7a8b9c..."
-  }
-  ```
-
-### F2. Custom Profile Fields (Ops-16)
-
-Admin dapat mendefinisikan **kolom profil tambahan** per project (di luar `name`/`avatarUrl`)
-— mis. `bio`, `company`, `tier`. Berbeda dari `user_metadata` JSON bebas di platform lain,
-field di sini adalah **kolom SQL asli yang tervalidasi** di tabel `_auth_users`, sehingga
-bisa dipakai di API rules dan ter-index.
-
-Dikelola admin lewat dashboard (**Project → Auth → Custom Fields**) atau Admin API:
-
-```
-GET    /api/admin/projects/:pid/auth-fields          → daftar definisi
-POST   /api/admin/projects/:pid/auth-fields          → tambah field
-DELETE /api/admin/projects/:pid/auth-fields/:name    → hapus field
+    "verified": false,
+    "created": "2026-09-12T16:56:24.312Z"
+  },
+  "accessToken": "eyJhbGciOiJIUzI1NiIs...",
+  "refreshToken": "7a8b9c...",
+  "expiresIn": 900
+}
 ```
 
-Definisi field:
+Rate limit: 10 percobaan per menit per IP. Bila SMTP aktif, email verifikasi dikirim otomatis.
+
+### Login
+
+`POST /api/p/:pid/auth/login`
 
 ```json
-{ "name": "bio", "type": "text", "required": false, "userEditable": true }
+{ "email": "budi@example.com", "password": "PasswordKuat123!" }
 ```
 
-| Properti | Arti |
+* `200 OK` — bentuk respons sama dengan register.
+* `200 OK` dengan `{ "mfaRequired": true, "mfaToken": "..." }` — akun memakai MFA; lanjutkan ke [MFA challenge](#mfa-totp).
+* `401 INVALID_CREDENTIALS` — email tidak terdaftar atau password salah. Pesannya sengaja seragam agar endpoint tidak membocorkan keberadaan akun.
+* `403 USER_DISABLED` — kredensial benar, tetapi akun dinonaktifkan admin. Password yang salah pada akun nonaktif tetap dibalas `401`.
+* Rate limit: 10 percobaan per menit per IP.
+
+### Refresh token
+
+`POST /api/p/:pid/auth/refresh` — menukar refresh token dengan pasangan token baru. Refresh token lama tidak berlaku lagi setelah dipakai (rotasi).
+
+```json
+{ "refreshToken": "7a8b9c..." }
+```
+
+Respons `200 OK`:
+
+```json
+{ "accessToken": "eyJhbGciOiJIUzI1NiIs...", "refreshToken": "8b9c0d...", "expiresIn": 900 }
+```
+
+* `401 INVALID_REFRESH` — token tidak dikenal, sudah dipakai, sudah dicabut, atau kedaluwarsa.
+* `403 USER_DISABLED` — akun dinonaktifkan.
+
+### Profil pengguna (`/me`)
+
+`GET /api/p/:pid/auth/me` dengan `Authorization: Bearer <accessToken>`:
+
+```json
+{
+  "user": {
+    "id": "7nd6z9x3wkbys22",
+    "email": "budi@example.com",
+    "name": "Budi Santoso",
+    "verified": false,
+    "created": "2026-09-12T16:56:24.312Z"
+  }
+}
+```
+
+`PATCH /api/p/:pid/auth/me` mengubah profil milik pengguna yang sedang login:
+
+```json
+{ "name": "Budi Santoso", "avatarUrl": "https://cdn.example.com/avatar.png" }
+```
+
+* Field yang tidak dikirim tidak berubah; nilai `null` mengosongkan field; body `{}` adalah no-op.
+* `email`, `password`, `verified`, `disabled`, dan `id` ditolak dengan `400 BAD_REQUEST` — masing-masing punya alur terverifikasi sendiri.
+* Batas: `name` maksimal 255 karakter, `avatarUrl` maksimal 2048 karakter.
+* Respons `200 OK` berbentuk sama dengan `GET /me`.
+
+### Logout
+
+`POST /api/p/:pid/auth/logout` mencabut refresh token sehingga tidak dapat dipakai lagi.
+
+```json
+{ "refreshToken": "7a8b9c..." }
+```
+
+Respons `200 OK`: `{ "success": true }`.
+
+### Custom profile fields
+
+Admin dapat menambahkan field profil per project (mis. `bio`, `company`, `tier`). Field ini adalah kolom SQL asli di tabel `_auth_users` yang divalidasi, sehingga dapat diindeks dan dipakai di API Rules. Kelola dari dashboard (**Project → Auth → Profile Fields**) atau lewat [Admin API](./admin-api.md#custom-profile-field).
+
+| Properti | Keterangan |
 |---|---|
-| `type` | `text`, `number`, `bool`, `date`, `email`, `url`, `select` |
-| `required` | **ditegakkan hanya saat register** (bukan saat update — user lama tidak terkunci) |
-| `userEditable` | `false` = hanya admin yang bisa mengubah (padanan `app_metadata` Supabase) |
+| `type` | `text`, `number`, `bool`, `email`, `url`, `date`, `select`, atau `json`. |
+| `required` | Ditegakkan hanya saat register, sehingga pengguna lama tidak terkunci dari profilnya. |
+| `userEditable` | `false` berarti hanya admin yang dapat mengubahnya (setara `app_metadata` di Supabase). |
 
-Nilai field muncul di objek `profile` pada respons register/login/`/me`:
-
-```json
-{ "user": { "id": "…", "email": "…", "profile": { "bio": "halo", "tier": "free" } } }
-```
-
-Mengisi saat register atau update:
+Nilainya muncul di objek `profile` pada respons register, login, dan `/me`. Kunci `profile` tidak dikirim sama sekali bila project belum mendefinisikan field apa pun.
 
 ```json
 // POST /auth/register  atau  PATCH /auth/me
 { "email": "…", "password": "…", "profile": { "bio": "halo dunia" } }
 ```
 
-* Field dengan `userEditable: false` yang dikirim user via `PATCH /me` →
-  **403 `FIELD_NOT_EDITABLE`** (hanya bisa diubah admin).
-* Bila project belum mendefinisikan field apa pun, kunci `profile` **tidak dikirim** —
-  respons identik dengan sebelum fitur ini ada (opt-in penuh).
+Mengubah field dengan `userEditable: false` lewat `PATCH /me` dibalas `403 FIELD_NOT_EDITABLE`.
 
-### F3. Menonaktifkan User (Ops-15)
+### Menonaktifkan pengguna
 
-Admin dapat menonaktifkan akun user (mis. pelanggaran, berhenti berlangganan) tanpa
-menghapusnya:
+Admin dapat menonaktifkan akun tanpa menghapusnya:
 
-```
-POST /api/admin/projects/:pid/auth-users/:uid/disable
+```text
+POST /api/admin/projects/:pid/auth-users/:uid/disable     { "disabled": true }
 ```
 
-* **Akibatnya:** semua sesi user itu **dicabut seketika** (`revokedSessions` dihitung dan
-  dikembalikan), dan percobaan login berikutnya ditolak **403 `USER_DISABLED`** dengan pesan
-  generik yang tidak membocorkan apakah akunnya ada.
-* Access token yang sudah terbit tetap valid sampai kedaluwarsa alaminya (≤15 menit) karena
-  verifikasi token bersifat stateless — batas yang disengaja dan terdokumentasi.
-* **Mengaktifkan kembali:** panggil endpoint yang sama dengan body
-  `{ "disabled": false }` (tidak ada route `/enable` terpisah).
+Efeknya langsung:
 
-### G. OAuth2 Login (Google & GitHub) — M10
+1. Semua refresh token pengguna dicabut.
+2. Login password, OAuth, dan penyelesaian MFA dibalas `403 USER_DISABLED`.
+3. Access token yang sudah terbit ikut ditolak (`401`) pada request berikutnya — status akun diperiksa setiap request, bukan menunggu token kedaluwarsa.
+4. Koneksi realtime milik pengguna ditutup.
 
-Login sosial via **Authorization Code Flow**. Provider harus dikonfigurasi
-admin lebih dulu di dashboard (**Project → Auth → Settings**) atau via
-`PUT /api/admin/projects/:pid/auth/providers/:provider` (clientId, clientSecret).
+Kirim `{ "disabled": false }` ke endpoint yang sama untuk mengaktifkan kembali. Token lama tidak dihidupkan kembali; pengguna perlu login ulang.
 
-#### Alur lengkap
+### OAuth2 social login
 
-```
-Browser ── GET /api/p/:pid/auth/oauth/google/authorize?redirect_to=...
-        ←─ 302 ke accounts.google.com (consent screen, state anti-CSRF)
-Browser ── login & consent di Google
-Google ── 302 ke /api/p/:pid/auth/oauth/google/callback?code=...&state=...
-Server ── tukar code → access_token Google → fetch profil → find-or-create user
-        ←─ 302 ke redirect_to#access_token=...&refresh_token=...
-           (atau JSON bila authorize dipanggil tanpa redirect_to)
+Alur **Authorization Code** dengan provider `google`, `github`, `microsoft`, `discord`, `gitlab`, atau `facebook`. Provider `apple` masih berupa stub dan belum dapat dipakai. Provider dikonfigurasi admin di dashboard (**Project → Auth → OAuth Providers**) atau lewat `PUT /api/admin/projects/:pid/auth/providers/:provider`.
+
+```text
+Browser  GET /api/p/:pid/auth/oauth/google/authorize?redirect_to=https://app.example.com/callback
+         <- 302 ke halaman consent provider (dengan state anti-CSRF)
+Browser  login dan consent di provider
+Provider 302 ke /api/p/:pid/auth/oauth/google/callback?code=...&state=...
+Server   tukar code, ambil profil, cari atau buat user
+         <- 302 ke redirect_to#access_token=...&refresh_token=...&expires_in=...
+            (atau JSON bila authorize dipanggil tanpa redirect_to)
 ```
 
-#### Endpoint 1 — Mulai Login
+**Mulai login** — `GET /api/p/:pid/auth/oauth/:provider/authorize`
 
-* **Method:** `GET`
-* **URL:** `/api/p/:pid/auth/oauth/:provider/authorize`
-* **Params:** `provider` = `google` | `github`
-* **Query (opsional):**
-  * `redirect_to` — URL aplikasi Anda (http/https). Setelah sukses, user
-    diarahkan ke sini dengan token di **URL fragment**
-    (`#access_token=…&refresh_token=…&expires_in=…`).
-    Bila admin mengisi *allowed origins* di konfigurasi provider, hanya origin
-    terdaftar yang diizinkan — URL lain diabaikan (fallback respons JSON).
-* **Response:** `302` → consent screen provider
-* **Error:** `404 PROVIDER_NOT_CONFIGURED` (belum diatur admin / disabled)
+* `redirect_to` (opsional): URL aplikasi Anda. Token dikirim di **URL fragment**, bukan query string, sehingga tidak tercatat di log server mana pun.
+* Bila admin mengisi *allowed origins* pada provider, hanya origin terdaftar yang diterima.
+* `404 PROVIDER_NOT_CONFIGURED` bila provider belum diatur atau nonaktif.
 
-#### Endpoint 2 — Callback (dipanggil provider, bukan aplikasi Anda)
+**Callback** — `GET /api/p/:pid/auth/oauth/:provider/callback` dipanggil oleh provider, bukan oleh aplikasi Anda. Tanpa `redirect_to`, respons berbentuk sama dengan login.
 
-* **Method:** `GET`
-* **URL:** `/api/p/:pid/auth/oauth/:provider/callback?code=…&state=…`
-* **Response sukses (tanpa redirect_to):**
-  ```json
-  {
-    "user": {
-      "id": "a1b2c3...", "email": "user@gmail.com", "name": "Budi",
-      "avatarUrl": "https://...", "verified": true, "created": "..."
-    },
-    "accessToken": "eyJ...", "refreshToken": "e4f5...", "expiresIn": 900
-  }
-  ```
+| Mekanisme | Perilaku |
+|---|---|
+| State anti-CSRF | 64 karakter hex, sekali pakai, berlaku 10 menit. Mismatch atau replay dibalas `400 BAD_STATE`. |
+| Account linking | Email yang **terverifikasi** di provider dan cocok dengan user yang ada akan ditautkan otomatis. |
+| Anti account takeover | Email cocok tetapi belum terverifikasi di provider dibalas `409 EMAIL_UNVERIFIED_CONFLICT`. |
+| Client secret | Disimpan terenkripsi AES-256-GCM (kunci dari `OAUTH_SECRET`, atau `JWT_SECRET` bila kosong). |
+| Rate limit | 30 request per menit per IP per provider, untuk authorize dan callback. |
 
-#### SDK Client
+Dengan SDK:
 
 ```ts
 import { BaseForge } from '@wekanz/baseforge';
 const bf = new BaseForge({ baseUrl, projectId });
 
-// 1. Redirect user ke login Google
-bf.auth.loginWithOAuth('google', 'https://myapp.com/callback');
+// 1. Arahkan pengguna ke provider
+bf.auth.loginWithOAuth('google', 'https://app.example.com/callback');
 
-// 2. Di halaman /callback — parse token dari fragment
+// 2. Di halaman /callback: baca token dari fragment
 const result = await bf.auth.handleOAuthCallback();
-if (result?.error) { /* tampilkan error */ }
-// token tersimpan otomatis di authStore + user diambil via /me
-```
-
-#### Aturan Keamanan Built-in
-
-| Mekanisme | Perilaku |
-|---|---|
-| **State anti-CSRF** | Random 64-hex, satu kali pakai, TTL 10 menit. Replay/mismatch → `400 BAD_STATE`. |
-| **Account linking** | Email provider yang **terverifikasi** + cocok dengan user existing → identity di-link otomatis (user bisa login Google & password). |
-| **Anti account-takeover** | Email cocok tetapi **belum terverifikasi provider** (mis. email GitHub unverified) → `409 EMAIL_UNVERIFIED_CONFLICT`. Linking ditolak. |
-| **Client secret at-rest** | Disimpan terenkripsi AES-256-GCM (key: `OAUTH_SECRET` env → fallback `JWT_SECRET`). |
-| **Token di fragment** | `#access_token` tidak dikirim ke server mana pun (tidak bocor di log akses), tidak di query string. |
-| **Rate limit** | 30 request/menit per IP per provider untuk authorize & callback. |
-
-### H. Email Verification & Password Reset (M23)
-
-### I. MFA / Two-Factor Authentication (M27 — TOTP)
-
-Dua faktor via app authenticator (Google Authenticator, Authy, 1Password —
-format `otpauth://` standar) + 10 recovery codes sekali pakai.
-
-#### 1. Enroll (login aktif)
-* **`POST /api/p/:pid/auth/mfa/enroll`** · `Authorization: Bearer <accessToken>`
-* Response: `{ secret, otpauthUrl }` — scan `otpauthUrl` dengan app authenticator.
-* Enrollment *pending* — login masih normal sampai diverifikasi.
-
-#### 2. Verify (konfirmasi + recovery codes)
-* **`POST /api/p/:pid/auth/mfa/verify`** · Bearer · Body: `{ "token": "123456" }`
-* Response: `{ mfaEnabled: true, recoveryCodes: ["..." × 10] }` — **disimpan sekali saja**.
-
-#### 3. Login dengan MFA
-* **`POST /api/p/:pid/auth/login`** → password benar = faktor-1 lolos, tapi token TIDAK terbit:
-  ```json
-  { "mfaRequired": true, "mfaToken": "..." }
-  ```
-* **`POST /api/p/:pid/auth/mfa/challenge`** · Body: `{ mfaToken, token }` atau `{ mfaToken, recoveryCode }`
-* Sukses → `{ user, accessToken, refreshToken, expiresIn }` (kontrak login normal).
-* Rate limit **5 percobaan/15 menit per mfaToken** (anti brute-force 6-digit).
-* mfaToken: TTL 5 menit, konsumsi sekali sukses; percobaan salah tidak mematikannya.
-
-#### 4. Disable
-* **`POST /api/p/:pid/auth/mfa/disable`** · Bearer · Body: `{ token }` atau `{ recoveryCode }`
-* Admin reset (user terkunci): **`POST /api/admin/projects/:pid/auth-users/:uid/mfa-reset`**
-
-#### SDK
-```ts
-const enroll = await bf.auth.mfaEnroll();        // scan enroll.otpauthUrl
-await bf.auth.mfaVerify('123456');               // simpan recoveryCodes!
-const res = await bf.auth.login(email, pass);
-if (bf.auth.isMfaRequired(res)) {
-  await bf.auth.mfaChallenge(res.mfaToken, code); // atau recoveryCode
+if (result?.error) {
+  // tampilkan pesan error
 }
 ```
 
----
+### Verifikasi email dan reset password
 
-Ditambah otomatis setelah `register` (email verifikasi), dan tersedia via
-endpoint khusus. Tanpa SMTP terkonfigurasi (Admin API `/api/admin/settings/mail`
-atau env `SMTP_HOST`), email masuk ke **DEV OUTBOX** (dashboard Settings → Outbox)
-— semua link tetap berfungsi.
+Tanpa SMTP (Admin API `/api/admin/settings/mail` atau variabel `SMTP_HOST`), email masuk ke **Dev Outbox** di halaman Settings dashboard; semua link tetap berfungsi.
 
-#### Request Verification Email
-* **Method:** `POST` · **URL:** `/api/p/:pid/auth/request-verification`
-* **Body:** `{ "email": "user@example.com" }` (atau kosong + Bearer token = user saat ini)
-* **Response:** selalu `200` (anti user-enumeration). Rate limit 5/15 menit/IP.
-* Link di email: `GET /api/p/:pid/auth/verify-email?token=...` → halaman sukses
-  (atau `POST { token }` untuk SDK).
+**Minta email verifikasi** — `POST /api/p/:pid/auth/request-verification`
 
-#### Request Password Reset
-* **Method:** `POST` · **URL:** `/api/p/:pid/auth/request-password-reset`
-* **Body:** `{ "email": "user@example.com" }`
-* **Response:** selalu `200` (anti user-enumeration). Rate limit 5/15 menit/IP.
-* Link di email: `GET /api/p/:pid/auth/confirm-password-reset?token=...` →
-  form HTML self-contained, atau `?redirect_to=` → `302` dengan
-  `#reset_token=...` untuk halaman form aplikasi Anda.
+* Body `{ "email": "user@example.com" }`, atau body kosong dengan Bearer token untuk pengguna yang sedang login.
+* Selalu `200` agar tidak membocorkan keberadaan akun. Rate limit 5 per 15 menit per IP.
+* Link di email: `GET /api/p/:pid/auth/verify-email?token=...` menampilkan halaman sukses. SDK memakai `POST /api/p/:pid/auth/verify-email` dengan `{ "token": "..." }`.
 
-#### Confirm Password Reset
-* **Method:** `POST` · **URL:** `/api/p/:pid/auth/confirm-password-reset`
-* **Body:** `{ "token": "...", "password": "newPassword123" }`
-* **Efek:** password berganti + **semua refresh token user di-revoke**
-  (logout dari semua device). Token sekali pakai, TTL 1 jam.
+**Minta reset password** — `POST /api/p/:pid/auth/request-password-reset`
 
-#### SDK Client
+* Body `{ "email": "user@example.com" }`. Selalu `200`. Rate limit 5 per 15 menit per IP.
+* Link di email: `GET /api/p/:pid/auth/confirm-password-reset?token=...` menampilkan formulir bawaan. Dengan `?redirect_to=...`, server mengarahkan ke halaman Anda dengan `#reset_token=...`.
+
+**Konfirmasi reset** — `POST /api/p/:pid/auth/confirm-password-reset`
+
+```json
+{ "token": "...", "password": "passwordBaru123" }
+```
+
+Password diganti dan **semua refresh token pengguna dicabut** (logout dari semua perangkat). Token reset sekali pakai dan berlaku 1 jam.
 
 ```ts
 await bf.auth.requestVerification('user@example.com');
@@ -416,136 +260,170 @@ await bf.auth.requestPasswordReset('user@example.com');
 await bf.auth.confirmPasswordReset(token, newPassword);
 ```
 
+### MFA (TOTP)
+
+Faktor kedua memakai aplikasi authenticator standar (`otpauth://`), ditambah 10 recovery code sekali pakai.
+
+1. **Enroll** — `POST /api/p/:pid/auth/mfa/enroll` (Bearer). Respons `{ secret, otpauthUrl }`; pindai `otpauthUrl` dengan aplikasi authenticator. Login tetap normal sampai diverifikasi.
+2. **Verifikasi** — `POST /api/p/:pid/auth/mfa/verify` (Bearer) dengan `{ "token": "123456" }`. Respons `{ mfaEnabled: true, recoveryCodes: [...] }`. Recovery code hanya ditampilkan sekali.
+3. **Login** — setelah password benar, login membalas `{ mfaRequired: true, mfaToken }`. Selesaikan dengan `POST /api/p/:pid/auth/mfa/challenge` berisi `{ mfaToken, token }` atau `{ mfaToken, recoveryCode }`. Respons sukses sama dengan login biasa.
+   * `mfaToken` berlaku 5 menit dan habis setelah satu kali sukses; percobaan salah tidak membatalkannya.
+   * Rate limit 5 percobaan per 15 menit per `mfaToken`.
+4. **Nonaktifkan** — `POST /api/p/:pid/auth/mfa/disable` (Bearer) dengan `{ token }` atau `{ recoveryCode }`. Bila pengguna terkunci, admin dapat memakai `POST /api/admin/projects/:pid/auth-users/:uid/mfa-reset`.
+
+```ts
+const enroll = await bf.auth.mfaEnroll();       // pindai enroll.otpauthUrl
+await bf.auth.mfaVerify('123456');              // simpan recoveryCodes
+const res = await bf.auth.login(email, password);
+if (bf.auth.isMfaRequired(res)) {
+  await bf.auth.mfaChallenge(res.mfaToken, code);
+}
+```
+
 ---
 
-## 📋 2. Records CRUD (Database Collections)
+## 2. Records
 
-Operasi CRUD generik untuk membaca dan memanipulasi data di setiap koleksi tabel. Setiap request dievaluasi terhadap **API Rules (RLS)** yang ditetapkan untuk koleksi tersebut.
+Operasi CRUD generik untuk setiap collection. Untuk end-user dan anonim, setiap request dievaluasi terhadap [API Rules](./api-rules.md) collection.
 
-### A. List Records
-Mengambil daftar data dengan dukungan pagination, sorting, filtering, searching, dan expand relasi:
+### List
 
-* **Method:** `GET`
-* **URL:** `/api/p/:pid/collections/:collection/records`
-* **Headers (Opsional):** `Authorization: Bearer <accessToken>`
-* **Query Parameters:**
-  * `page` *(number)*: Nomor halaman (default: `1`).
-  * `perPage` *(number)*: Jumlah item per halaman (default: `20`, max: `100`).
-  * `sort` *(string)*: Pengurutan field. Gunakan tanda `-` untuk descending. Contoh: `-created` atau `streak,-created`.
-  * `filter` *(string)*: Ekspresi filter data (lihat bagian Sintaks Filter di bawah).
-  * `search` *(string)*: Pencarian teks FTS5. Contoh: `?search=kopi gayo`.
-  * `expand` *(string)*: Relasi yang ingin di-expand (JOIN otomatis). Contoh: `user` atau `user,author.profile`.
+`GET /api/p/:pid/collections/:collection/records`
 
-* **Response (200 OK):**
-  ```json
-  {
-    "page": 1,
-    "perPage": 20,
-    "totalItems": 45,
-    "totalPages": 3,
-    "items": [
-      {
-        "id": "p4obybxwkje4bf7",
-        "created": "2026-09-12T17:09:02.306Z",
-        "updated": "2026-09-12T17:09:02.306Z",
-        "title": "Belajar BaseForge",
-        "user": "7nd6z9x3wkbys22",
-        "expand": {
-          "user": {
-            "id": "7nd6z9x3wkbys22",
-            "name": "Budi Santoso",
-            "email": "budi@example.com"
-          }
-        }
-      }
-    ]
-  }
-  ```
+| Parameter | Keterangan |
+|---|---|
+| `page` | Nomor halaman, default `1`. |
+| `perPage` | Item per halaman, default `20`, maksimal `500`. |
+| `sort` | Field pengurutan; awali dengan `-` untuk descending. Contoh: `-created` atau `streak,-created`. |
+| `filter` | Ekspresi filter (lihat [Sintaks filter](#3-sintaks-filter)). |
+| `search` | Pencarian full-text (FTS5) pada field yang ditandai `fulltext`. |
+| `expand` | Relasi yang ikut dimuat. Contoh: `user` atau `user,author.profile`. |
 
-### B. Get Single Record
-Mengambil satu baris data berdasarkan ID:
+Respons `200 OK`:
 
-* **Method:** `GET`
-* **URL:** `/api/p/:pid/collections/:collection/records/:id`
-* **Query Parameters:** `expand` (opsional).
-* **Response (200 OK):**
-  ```json
-  {
-    "record": {
+```json
+{
+  "page": 1,
+  "perPage": 20,
+  "totalItems": 45,
+  "totalPages": 3,
+  "items": [
+    {
       "id": "p4obybxwkje4bf7",
+      "created": "2026-09-12T17:09:02.306Z",
+      "updated": "2026-09-12T17:09:02.306Z",
       "title": "Belajar BaseForge",
-      ...
+      "user": "7nd6z9x3wkbys22",
+      "expand": {
+        "user": { "id": "7nd6z9x3wkbys22", "name": "Budi Santoso" }
+      }
     }
-  }
-  ```
+  ]
+}
+```
 
-### C. Create Record
-Menambahkan data baru. Mendukung format **JSON** maupun **Multipart Form-Data** (untuk upload file):
+Bila `listRule` bernilai `null` (khusus admin), end-user menerima daftar kosong, bukan error.
 
-* **Method:** `POST`
-* **URL:** `/api/p/:pid/collections/:collection/records`
-* **Headers:** `Content-Type: application/json` (atau multipart saat upload file).
-* **JSON Body Contoh:**
-  ```json
-  {
-    "title": "Catatan Hari Ini",
-    "done": false,
-    "tags": ["coding", "backend"]
-  }
-  ```
-* **Response (201 Created):** Mengembalikan objek record yang baru dibuat beserta `id`, `created`, dan `updated`.
+### View
 
-### D. Update Record
-Mengubah sebagian field record:
+`GET /api/p/:pid/collections/:collection/records/:id` — parameter opsional `expand`.
 
-* **Method:** `PATCH`
-* **URL:** `/api/p/:pid/collections/:collection/records/:id`
-* **Body:** JSON atau Multipart berisi field yang ingin diubah.
-* **Response (200 OK):** Mengembalikan objek record ter-update.
+Respons `200 OK`: `{ "record": { "id": "...", ... } }`. Record yang tidak ada **atau** tidak lolos `viewRule` sama-sama dibalas `404`, sehingga keberadaan record tidak bocor.
 
-### E. Delete Record
-Menghapus record:
+### Create
 
-* **Method:** `DELETE`
-* **URL:** `/api/p/:pid/collections/:collection/records/:id`
-* **Response (204 No Content)**
+`POST /api/p/:pid/collections/:collection/records` dengan body JSON, atau `multipart/form-data` bila menyertakan file.
+
+```json
+{ "title": "Catatan Hari Ini", "done": false, "tags": ["coding", "backend"] }
+```
+
+Respons `201 Created`: `{ "record": { "id": "...", "created": "...", "updated": "...", ... } }`.
+
+* Sertakan `id` di body untuk memakai ID kustom. ID yang sudah dipakai dibalas `409 DOCUMENT_ID_TAKEN`.
+* Tidak lolos `createRule` dibalas `403 FORBIDDEN`.
+
+### Create banyak sekaligus
+
+`POST /api/p/:pid/collections/:collection/records/batch`
+
+```json
+{ "records": [ { "title": "A" }, { "title": "B" } ] }
+```
+
+* Maksimal 100 record per request, dijalankan dalam **satu transaksi**: bila satu record gagal validasi atau `createRule`, tidak ada yang tersimpan.
+* Respons `201 Created`: `{ "records": [...], "count": 2 }`.
+
+### Update
+
+`PATCH /api/p/:pid/collections/:collection/records/:id` dengan body JSON atau multipart berisi field yang diubah.
+
+Respons `200 OK`: `{ "record": { ... } }`. Tidak lolos `updateRule` dibalas `403 FORBIDDEN`.
+
+### Delete
+
+`DELETE /api/p/:pid/collections/:collection/records/:id`
+
+Respons `200 OK`: `{ "success": true }`. Tidak lolos `deleteRule` dibalas `403 FORBIDDEN`.
+
+### Agregasi
+
+`GET /api/p/:pid/collections/:collection/aggregate`
+
+| Parameter | Keterangan |
+|---|---|
+| `function` | Wajib: `count`, `sum`, `avg`, `min`, atau `max`. |
+| `field` | Wajib untuk semua fungsi kecuali `count`. |
+| `filter` | Opsional, sintaks filter yang sama dengan list. |
+| `groupBy` | Opsional, nama field pengelompokan. |
+
+Respons: `{ "value": 1250 }`, atau `{ "groups": [ { "group": "active", "value": 12 } ] }` bila memakai `groupBy`. `listRule` tetap ditegakkan, sehingga agregat hanya menghitung baris yang boleh dilihat pemanggil.
 
 ---
 
-## 🔍 3. Sintaks Filter Query
+## 3. Sintaks Filter
 
-BaseForge memiliki parser query SQL sendiri (M04) yang mengonversi ekspresi aman menjadi prepared statement SQL parameterized:
+Parser query BaseForge mengubah ekspresi filter menjadi SQL dengan parameter terikat (aman dari SQL injection). Sintaks yang sama dipakai di parameter `filter`, API Rules, dan `$db` di functions.
 
-### Operator Perbandingan Dasar
-* `field = "nilai"` : Sama dengan.
-* `field != "nilai"` : Tidak sama dengan.
-* `field > 10`, `field >= 10` : Lebih besar / sama dengan.
-* `field < 5`, `field <= 5` : Lebih kecil / sama dengan.
-* `field ~ "kata"` : Pencarian substring (`LIKE '%kata%'`).
-* `field !~ "kata"` : Tidak mengandung kata.
+### Operator perbandingan
 
-### Operator Any-Match (Array / Multi-Relation)
-Untuk field berupa array JSON atau relasi ganda (`maxSelect > 1`):
-* `tags ?= "backend"` : Benar jika **setidaknya satu** elemen bernilai "backend".
-* `tags ?!= "legacy"` : Benar jika **tidak ada satu pun** elemen bernilai "legacy".
-* `tags ?~ "dev"` : Benar jika setidaknya satu elemen mengandung teks "dev".
+| Operator | Arti |
+|---|---|
+| `=` / `!=` | Sama dengan / tidak sama dengan. |
+| `>` `>=` `<` `<=` | Perbandingan numerik atau tanggal. |
+| `~` | Mengandung substring, tanpa membedakan huruf besar-kecil (huruf ASCII). Karakter `%` dan `_` diperlakukan literal. |
+| `!~` | Tidak mengandung substring. |
 
-### Operator Logika & Pengelompokan
-* `&&` : AND logika.
-* `||` : OR logika.
-* `( ... )` : Kurung untuk prioritas evaluasi.
+Literal yang didukung: string (`"teks"` atau `'teks'`), angka, `true`, `false`, dan `null`.
 
-*Contoh Kompleks:*
+### Operator any-match (array dan multi-relation)
+
+Untuk field array JSON atau relasi dengan `maxSelect > 1`, awali operator dengan `?`:
+
+| Operator | Arti |
+|---|---|
+| `?=` | Setidaknya satu elemen sama dengan nilai. |
+| `?!=` | Tidak ada satu pun elemen yang sama dengan nilai. |
+| `?~` | Setidaknya satu elemen mengandung substring. |
+| `?!~` | Tidak ada satu pun elemen yang mengandung substring. |
+| `?>` `?>=` `?<` `?<=` | Setidaknya satu elemen memenuhi perbandingan. |
+
+### Logika dan pengelompokan
+
+`&&` (AND), `||` (OR), dan tanda kurung untuk prioritas.
+
 ```text
 ?filter=(status = "active" || status = "pending") && streak >= 5 && user = @request.auth.id
 ```
 
 ---
 
-## 📁 4. File Storage & Thumbnails
+## 4. File
 
-### Upload File
-Kirim request `POST` atau `PATCH` ke endpoint record dengan header `multipart/form-data`:
+### Upload ke record
+
+Kirim `multipart/form-data` ke endpoint create atau update record. Field bertipe `file` menerima file; field lain dikirim sebagai teks.
+
 ```bash
 curl -X POST "http://localhost:5100/api/p/:pid/collections/photos/records" \
   -H "Authorization: Bearer <TOKEN>" \
@@ -553,236 +431,41 @@ curl -X POST "http://localhost:5100/api/p/:pid/collections/photos/records" \
   -F "image=@pantai.jpg"
 ```
 
-Saat membuat record, tambahkan field form `id` jika ingin memakai ID kustom.
-Gunakan nama file yang dikembalikan pada field lampiran record untuk menyusun URL.
+Bila request gagal (mis. ditolak rules), file yang sempat terunggah dibersihkan kembali. Untuk file yang tidak terikat record, lihat [Storage & Files](./storage.md).
 
-### Mengakses File
-URL penyajian file publik:
+### Mengakses file
+
 ```text
 GET /api/files/:pid/:collection/:recordId/:filename
 ```
 
-### Image Thumbnails Otomatis (`?thumb=WxH`)
-Jika file adalah gambar, tambahkan parameter `?thumb` di akhir URL untuk membuat thumbnail instan secara lazy (ditenagai oleh library `sharp` dengan disk-caching otomatis):
+Akses file mengikuti `viewRule` collection.
 
-* **`?thumb=100x100`** : Crop tengah persegi 100×100 px.
-* **`?thumb=300x0`** : Lebar 300 px, tinggi proporsional mengikuti rasio asli.
-* **`?thumb=0x200`** : Tinggi 200 px, lebar proporsional.
-* **`?thumb=200x200f`** : Fit di dalam kotak 200×200 px tanpa pemotongan (preserve aspect ratio).
+### Thumbnail gambar (`?thumb=WxH`)
 
----
+Untuk file gambar, tambahkan `?thumb` untuk thumbnail yang dibuat saat pertama diminta lalu di-cache di disk:
 
-## 📊 5. Project Usage Stats (M24) — Admin
-
-Statistik request & bandwidth per project (agregat harian, real-time — tampil juga di dashboard overview):
-
-* **Method:** `GET`
-* **URL:** `/api/admin/projects/:pid/stats`
-* **Headers:** `Authorization: Bearer <adminToken>`
-
-```json
-{
-  "today": { "date": "2026-09-16", "requests": 6, "bytesIn": 0, "bytesOut": 2576 },
-  "days": [ { "date": "2026-09-03", "requests": 0, "bytesIn": 0, "bytesOut": 0 } ],
-  "totals": { "requests": 6, "bytesIn": 0, "bytesOut": 2576 }
-}
-```
-
-`days` berisi 14 hari terakhir (UTC, zero-filled — siap untuk chart). Yang
-dihitung: semua request dengan projectId di path — public API
-(`/api/p/:pid/…`), admin API (`/api/admin/projects/:pid/…`), dan file serving
-(`/api/files/:pid/…`). Endpoint `/stats` sendiri tidak dihitung (observer effect).
+| Nilai | Hasil |
+|---|---|
+| `100x100` | Crop tengah 100×100 px. |
+| `300x0` | Lebar 300 px, tinggi proporsional. |
+| `0x200` | Tinggi 200 px, lebar proporsional. |
+| `200x200f` | Muat di dalam kotak 200×200 px tanpa crop. |
 
 ---
 
-## 🔔 6. Webhooks (M28) — Outbound HTTP on CRUD
+## 5. Vector Search
 
-**POST** ke URL Anda saat record CRUD terjadi. Keamanan via **HMAC-SHA256
-signature** (ala Stripe/GitHub) — verifikasi di sisi penerima dengan secret
-yang sama.
+Field bertipe `vector` menyimpan embedding sebagai array JSON:
 
-### Payload
-```json
-{
-  "event": "posts.create",
-  "action": "create",
-  "collection": "posts",
-  "record": { "id": "...", "title": "hello" },
-  "previous": null,
-  "timestamp": "2026-09-17T..."
-}
-```
-
-### Headers (verifikasi)
-```
-X-BaseForge-Event: posts.create
-X-BaseForge-Signature: sha256=<hex HMAC-SHA256(body, secret)>
-```
-
-### Verifikasi di penerima (Node.js)
-```javascript
-const crypto = require('crypto');
-const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
-crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)); // true = valid
-```
-⚠️ Body harus dibaca **raw** (bukan re-parse + re-stringify) — byte-level
-fidelity adalah kontrak signature.
-
-### Event Matching
-- `posts.create` — hanya event itu
-- `posts.*` — semua action pada collection `posts`
-- `*` — semua event
-
-### Delivery
-- Timeout 10 detik per attempt (AbortController)
-- **Retry: 3x dengan exponential backoff** (1s → 4s) saat non-2xx
-- Delivery log 100 terakhir per webhook (query via admin API)
-
-### Admin API
-```
-POST   /api/admin/projects/:pid/webhooks           { name, url, events } → secret sekali
-GET    /api/admin/projects/:pid/webhooks           → list (secret disamarkan)
-GET    /api/admin/projects/:pid/webhooks/:id       → detail + secret penuh
-PATCH  /api/admin/projects/:pid/webhooks/:id       { name?, url?, events?, enabled? }
-DELETE /api/admin/projects/:pid/webhooks/:id       → hapus
-POST   /api/admin/projects/:pid/webhooks/:id/test  → kirim test payload
-GET    /api/admin/projects/:pid/webhooks/:id/deliveries → log 20 terakhir
-```
-
----
-
-## 🖥️ 7. CLI (M28)
-
-```bash
-cd server && npm run cli -- <command>
-# atau setelah build: baseforge <command>
-
-baseforge login admin@baseforge.local    # prompt password → simpan token
-baseforge use <projectId>                # set project aktif
-baseforge projects                       # tabel daftar project
-baseforge collections                    # tabel daftar collection
-baseforge records list posts --perPage 5
-baseforge records create posts '{"title":"Hello"}'
-baseforge records delete posts <id>
-baseforge functions                      # tabel daftar function
-baseforge users                          # tabel end-users (verified, MFA)
-baseforge webhooks                       # tabel daftar webhook
-baseforge whoami                         # identitas + project aktif
-baseforge logout
-```
-
-State: `~/.baseforge/cli.json` (token + project + server URL).
-
----
-
-## 🧲 8. Vector Search (M29) — Embeddings & Similarity
-
-## 📦 9. Storage Backend (M30) — Local Disk atau S3-Compatible
-
-## 💾 10. Scheduled Backup (M32) — VACUUM INTO + Retensi Otomatis
-
-### Admin API
-```
-GET    /api/admin/projects/:pid/backup/config     → { schedule, retention }
-PUT    /api/admin/projects/:pid/backup/config     → set { schedule: 'daily'|'weekly'|'off', retention: 1-30 }
-DELETE /api/admin/projects/:pid/backup/config     → reset ke default (off, 7)
-POST   /api/admin/projects/:pid/backup/run        → trigger backup manual
-GET    /api/admin/projects/:pid/backup/list       → daftar backup + metadata
-GET    /api/admin/projects/:pid/backup/download/:filename → stream file .db
-```
-
-### Contoh
-```bash
-# Set backup harian dengan retensi 7
-curl -X PUT http://localhost:5100/api/admin/projects/:pid/backup/config \
-  -H "Authorization: Bearer <adminToken>" \
-  -d '{"schedule": "daily", "retention": 7}'
-
-# Trigger manual
-curl -X POST http://localhost:5100/api/admin/projects/:pid/backup/run \
-  -H "Authorization: Bearer <adminToken>"
-
-# List backup
-curl http://localhost:5100/api/admin/projects/:pid/backup/list \
-  -H "Authorization: Bearer <adminToken>"
-```
-
-Backup file adalah SQLite database **self-contained** — bisa dibuka dengan
-tool SQLite apa pun (DB Browser, sqlite3 CLI, atau `new DatabaseSync(path)`).
-Restore = ganti file `data.db` dengan backup.
-
-### Layout
-```
-data/backups/<projectId>/
-  ├── 2026-09-17T10-30-00-000Z.db    ← file backup (SQLite self-contained)
-  └── 2026-09-17T10-30-00-000Z.json  ← metadata (size, duration, counts)
-```
-
----
-
-### Konfigurasi (Admin API)
-
-```
-GET    /api/admin/settings/storage           → info backend aktif
-PUT    /api/admin/settings/storage           → set config (local atau S3)
-POST   /api/admin/settings/storage/test      → test koneksi (health check)
-DELETE /api/admin/settings/storage           → reset ke local disk
-```
-
-### S3-Compatible Providers
-
-| Provider | Endpoint | Region |
-|---|---|---|
-| AWS S3 | `https://s3.amazonaws.com` | `us-east-1` |
-| Cloudflare R2 | `https://<account_id>.r2.cloudflarestorage.com` | `auto` |
-| MinIO | `http://localhost:9000` | `us-east-1` |
-| DO Spaces | `https://<region>.digitaloceanspaces.com` | `<region>` |
-| Backblaze B2 | `https://s3.<region>.backblazeb2.com` | `<region>` |
-
-### Set S3 Backend (contoh Cloudflare R2)
-
-```bash
-curl -X PUT http://localhost:5100/api/admin/settings/storage \
-  -H "Authorization: Bearer <adminToken>" \
-  -d '{
-    "backend": "s3",
-    "s3": {
-      "endpoint": "https://abc123.r2.cloudflarestorage.com",
-      "region": "auto",
-      "bucket": "baseforge-files",
-      "accessKeyId": "your-r2-access-key",
-      "secretAccessKey": "your-r2-secret"
-    }
-  }'
-```
-
-### Environment Variables (alternatif)
-
-```bash
-S3_ENDPOINT=https://s3.amazonaws.com
-S3_REGION=us-east-1
-S3_BUCKET=my-bucket
-S3_ACCESS_KEY_ID=AKIA...
-S3_SECRET_ACCESS_KEY=...
-S3_PREFIX=baseforge  # optional subdirectory dalam bucket
-```
-
-File disimpan di `s3://<bucket>/<projectId>/<recordId>_<filename>`.
-Saat `S3_PREFIX` diisi, prefix ditambahkan satu kali sebelum `projectId`.
-Objek lama dengan prefix ganda tetap dapat dibaca, ditampilkan, dan dihapus.
-
----
-
-### Field Type: `vector`
 ```json
 { "name": "embedding", "type": "vector", "options": { "dimensions": 1536 } }
 ```
-Embedding disimpan sebagai JSON array. Dimensions harus cocok dengan model
-embedding Anda (OpenAI `text-embedding-3-small` = 1536, `all-MiniLM-L6-v2` = 384).
 
-### Search
-* **`POST /api/p/:pid/collections/:name/vector-search`**
-* **Body:**
+`dimensions` harus sama dengan model embedding Anda (mis. `text-embedding-3-small` = 1536, `all-MiniLM-L6-v2` = 384).
+
+`POST /api/p/:pid/collections/:collection/vector-search`
+
 ```json
 {
   "vector": [0.1, 0.2],
@@ -793,13 +476,21 @@ embedding Anda (OpenAI `text-embedding-3-small` = 1536, `all-MiniLM-L6-v2` = 384
   "filter": "category = 'published'"
 }
 ```
-* **Response:**
+
+| Parameter | Default | Keterangan |
+|---|---|---|
+| `vector` | wajib | Embedding query; dimensinya harus sama dengan field. |
+| `k` | `10` | Jumlah hasil teratas (maksimal 100). |
+| `field` | field vector pertama | Field yang dicari. |
+| `metric` | `cosine` | `cosine` atau `l2` (skor `1 / (1 + jarak)`). |
+| `minScore` | — | Ambang skor minimal (0–1). |
+| `filter` | — | Filter tambahan sebelum pencarian. |
+
+Respons:
+
 ```json
 {
-  "items": [
-    { "id": "...", "score": 0.95, "record": { "..." : "..." } },
-    { "id": "...", "score": 0.87, "record": { "..." : "..." } }
-  ],
+  "items": [ { "id": "...", "score": 0.95, "record": { } } ],
   "totalSearched": 500,
   "vectorField": "embedding",
   "metric": "cosine",
@@ -807,51 +498,212 @@ embedding Anda (OpenAI `text-embedding-3-small` = 1536, `all-MiniLM-L6-v2` = 384
 }
 ```
 
-### Parameters
-| Param | Default | Description |
-|---|---|---|
-| `vector` | required | Query embedding (harus sama dims dengan field) |
-| `k` | 10 | Top-K results (max 100) |
-| `field` | first vector field | Nama field vector yang dicari |
-| `metric` | `cosine` | `cosine` atau `l2` (skor 1/(1+distance)) |
-| `minScore` | none | Threshold similarity (0-1) |
-| `filter` | none | Filter expression M04 untuk pre-filter |
-| **listRule** | **dievaluasi** | Security parity dengan aggregate M19 |
+`listRule` ditegakkan. Pencarian dilakukan secara brute-force di proses server, cocok untuk koleksi berukuran kecil hingga menengah.
 
-### RAG Pipeline Example (dengan M25 $http.send)
+---
+
+## 6. Webhooks
+
+BaseForge mengirim `POST` ke URL Anda setiap kali record dibuat, diubah, atau dihapus. Setiap request ditandatangani HMAC-SHA256 dengan secret webhook.
+
+**Payload**
+
+```json
+{
+  "event": "posts.create",
+  "action": "create",
+  "collection": "posts",
+  "record": { "id": "...", "title": "hello" },
+  "previous": null,
+  "timestamp": "2026-09-17T10:30:00.000Z"
+}
+```
+
+**Header**
+
+```text
+X-BaseForge-Event: posts.create
+X-BaseForge-Signature: sha256=<hex HMAC-SHA256(body, secret)>
+```
+
+**Verifikasi di penerima (Node.js)**
+
 ```javascript
-// 1. Function generate embedding via OpenAI (M25 $http.send)
-const res = await $http.send({
-  url: "https://api.openai.com/v1/embeddings",
-  method: "POST",
-  headers: { "Authorization": "Bearer sk-..." },
-  body: JSON.stringify({ input: text, model: "text-embedding-3-small" }),
-});
-const embedding = res.json().data[0].embedding;
-return embedding; // → simpan ke record field type vector
+const crypto = require('crypto');
+const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+const valid = crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+```
 
-// 2. Search: POST /vector-search dengan query embedding
+Hitung signature dari body **mentah** yang diterima. Mem-parse lalu men-stringify ulang JSON akan menghasilkan byte berbeda dan signature tidak cocok.
+
+**Pola event:** `posts.create` (satu event), `posts.*` (semua aksi pada `posts`), atau `*` (semua event).
+
+**Pengiriman**
+
+* Timeout 10 detik per percobaan.
+* Hingga 3 percobaan untuk respons non-2xx atau error jaringan, dengan jeda 1 detik lalu 4 detik.
+* URL yang mengarah ke alamat privat atau loopback ditolak, kecuali `WEBHOOK_ALLOW_PRIVATE=true`.
+* Server menyimpan 100 log pengiriman terakhir per webhook.
+
+**Admin API**
+
+```text
+POST   /api/admin/projects/:pid/webhooks               { name, url, events }  -> secret ditampilkan sekali
+GET    /api/admin/projects/:pid/webhooks               daftar (secret tersamar)
+GET    /api/admin/projects/:pid/webhooks/:id           detail termasuk secret
+PATCH  /api/admin/projects/:pid/webhooks/:id           { name?, url?, events?, enabled? }
+DELETE /api/admin/projects/:pid/webhooks/:id
+POST   /api/admin/projects/:pid/webhooks/:id/test      kirim payload uji
+GET    /api/admin/projects/:pid/webhooks/:id/deliveries?limit=20   log terbaru (default 20, maksimal 100)
 ```
 
 ---
 
-## 🛑 Format Error Response
+## 7. Statistik Penggunaan (Admin)
 
-Semua endpoint mengembalikan error dalam format JSON seragam:
+`GET /api/admin/projects/:pid/stats` dengan token admin:
+
+```json
+{
+  "today": { "date": "2026-09-16", "requests": 6, "bytesIn": 0, "bytesOut": 2576 },
+  "days": [ { "date": "2026-09-03", "requests": 0, "bytesIn": 0, "bytesOut": 0 } ],
+  "totals": { "requests": 6, "bytesIn": 0, "bytesOut": 2576 }
+}
+```
+
+* `days` berisi 14 hari terakhir (UTC), terisi nol untuk hari tanpa trafik.
+* Yang dihitung: semua request yang membawa project ID di path — `/api/p/:pid/...`, `/api/admin/projects/:pid/...`, dan `/api/files/:pid/...`. Endpoint `/stats` sendiri tidak dihitung.
+* Ringkasan banyak project sekaligus: `GET /api/admin/stats/projects?ids=a,b,c` (maksimal 200 ID).
+
+---
+
+## 8. Storage Backend (Local Disk atau S3)
+
+Secara default file disimpan di disk lokal (`STORAGE_DIR`). Backend S3-compatible dapat diaktifkan dari dashboard (**Settings**), lewat Admin API, atau lewat environment variable. Konfigurasi dari Admin API mengalahkan environment variable.
+
+```text
+GET    /api/admin/settings/storage        backend yang aktif
+PUT    /api/admin/settings/storage        set konfigurasi (local atau s3)
+POST   /api/admin/settings/storage/test   uji koneksi
+DELETE /api/admin/settings/storage        kembali ke local disk
+```
+
+Contoh Cloudflare R2:
+
+```bash
+curl -X PUT http://localhost:5100/api/admin/settings/storage \
+  -H "Authorization: Bearer <adminToken>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "backend": "s3",
+    "s3": {
+      "endpoint": "https://<account_id>.r2.cloudflarestorage.com",
+      "region": "auto",
+      "bucket": "baseforge-files",
+      "accessKeyId": "<access-key>",
+      "secretAccessKey": "<secret-key>"
+    }
+  }'
+```
+
+| Provider | Endpoint | Region |
+|---|---|---|
+| AWS S3 | `https://s3.amazonaws.com` | `us-east-1` |
+| Cloudflare R2 | `https://<account_id>.r2.cloudflarestorage.com` | `auto` |
+| MinIO | `http://localhost:9000` | `us-east-1` |
+| DigitalOcean Spaces | `https://<region>.digitaloceanspaces.com` | `<region>` |
+| Backblaze B2 | `https://s3.<region>.backblazeb2.com` | `<region>` |
+
+Objek disimpan sebagai `<bucket>/<S3_PREFIX>/<projectId>/<recordId>_<filename>` (prefix opsional).
+
+---
+
+## 9. Backup Terjadwal
+
+Backup dibuat dengan `VACUUM INTO`: hasilnya file SQLite utuh yang dapat dibuka langsung. Prosedur restore ada di [Backup & Restore](./backup-restore.md).
+
+```text
+GET    /api/admin/projects/:pid/backup/config     { schedule, retention }
+PUT    /api/admin/projects/:pid/backup/config     { schedule: "daily" | "weekly" | "off", retention: 1-30 }
+DELETE /api/admin/projects/:pid/backup/config     kembali ke default (off, 7)
+POST   /api/admin/projects/:pid/backup/run        backup manual sekarang
+GET    /api/admin/projects/:pid/backup/list       daftar backup beserta metadata
+GET    /api/admin/projects/:pid/backup/download/:filename   unduh file .db
+```
+
+```bash
+curl -X PUT http://localhost:5100/api/admin/projects/:pid/backup/config \
+  -H "Authorization: Bearer <adminToken>" \
+  -H "Content-Type: application/json" \
+  -d '{"schedule": "daily", "retention": 7}'
+```
+
+Struktur file di `BACKUP_DIR`:
+
+```text
+<BACKUP_DIR>/<projectId>/
+  2026-09-17T10-30-00-000Z.db     file backup (SQLite)
+  2026-09-17T10-30-00-000Z.json   metadata (ukuran, durasi, jumlah record)
+```
+
+---
+
+## 10. CLI
+
+```bash
+cd server && npm run cli -- <command>
+```
+
+| Perintah | Keterangan |
+|---|---|
+| `login <email>` | Login admin (password diminta interaktif) dan simpan token. |
+| `logout` | Hapus state tersimpan. |
+| `whoami` | Tampilkan identitas dan project aktif. |
+| `use <projectId>` | Set project aktif. |
+| `projects [list\|create <name>\|delete <id>]` | Kelola project. |
+| `collections [list\|schema <name>]` | Daftar collection atau skema satu collection. |
+| `records list <collection> [--filter --page --perPage]` | Daftar record. |
+| `records create <collection> '<json>'` | Buat record. |
+| `records delete <collection> <id>` | Hapus record. |
+| `functions [list\|run <name> [json]]` | Daftar atau jalankan function. |
+| `users [list] [--page]` | Daftar end-user (status verifikasi dan MFA). |
+| `webhooks [list]` | Daftar webhook. |
+| `reset-admin-password --email <email> [--password <baru>]` | Reset password admin secara offline (butuh akses filesystem server). |
+
+Opsi global: `--url <host>` (default `http://localhost:5100`, disimpan) dan `--pid <id>` (override project aktif). State disimpan di `~/.baseforge/cli.json`.
+
+---
+
+## 11. Format Error
+
+Semua error memakai bentuk JSON yang sama:
 
 ```json
 {
   "error": {
     "code": "VALIDATION_ERROR",
-    "message": "Field 'email' wajib diisi"
+    "message": "Field 'email' is required"
   }
 }
 ```
 
-Kode status HTTP umum:
-* `400 Bad Request`: Validasi skema gagal atau parameter query tidak valid.
-* `401 Unauthorized`: Token tidak disertakan, kedaluwarsa, atau tanda tangan tidak valid.
-* `403 Forbidden`: Ditolak oleh API Rules (akses tidak diizinkan).
-* `404 Not Found`: Project, koleksi, atau record tidak ditemukan.
-* `409 Conflict`: Nilai field unique sudah digunakan (duplikat).
-* `429 Too Many Requests`: Batas laju panggilan terlampaui (rate limit).
+| Status | Kapan |
+|---|---|
+| `400 Bad Request` | Body atau parameter tidak valid, validasi skema gagal. |
+| `401 Unauthorized` | Token tidak valid, kedaluwarsa, atau akun dinonaktifkan. |
+| `403 Forbidden` | Ditolak API Rules pada create, update, atau delete; akun dinonaktifkan saat login. |
+| `404 Not Found` | Project, collection, atau record tidak ada — termasuk record yang tidak lolos `viewRule`. |
+| `409 Conflict` | Nilai unik sudah dipakai, atau ID kustom sudah ada. |
+| `429 Too Many Requests` | Rate limit terlampaui. |
+
+---
+
+## Endpoint yang Sudah Dihapus
+
+Login lewat auth collection dihapus pada konsolidasi auth (2026-09-19) dan kini dibalas `404`. Gunakan endpoint auth platform:
+
+| Lama | Pengganti |
+|---|---|
+| `POST /api/p/:pid/collections/:name/auth-with-password` | `POST /api/p/:pid/auth/login` |
+| `POST /api/p/:pid/collections/:name/auth-refresh` | `POST /api/p/:pid/auth/refresh` |
+| `POST /api/p/:pid/collections/:name/auth-logout` | `POST /api/p/:pid/auth/logout` |

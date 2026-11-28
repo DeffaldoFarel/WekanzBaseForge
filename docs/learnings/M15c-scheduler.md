@@ -2,7 +2,7 @@
 
 > **Konsep:** function dengan `schedule` (cron expression) berjalan otomatis sesuai jadwal — `dailyHabitStreakDecay` ala Firebase `functions.pubsub.schedule('0 1 * * *')`, data-driven.
 
-## 🧠 Cara Kerja
+## Cara Kerja
 
 ```
 setInterval pengecek (tiap 30 detik):
@@ -13,7 +13,7 @@ setInterval pengecek (tiap 30 detik):
     → ya: jalankan di sandbox (req = { scheduled: true, ... })
 ```
 
-## ⏰ Cron Expression (5 field, standar Unix)
+## Cron Expression (5 field, standar Unix)
 
 ```
 ┌───────────── minute      (0-59)
@@ -33,7 +33,7 @@ setInterval pengecek (tiap 30 detik):
 Parser cron ditulis sendiri (zero dependency): field → daftar nilai
 (`*` = semua, `*/N` = step, `A-B` = range, `A,B` = list).
 
-## 🛡️ Anti Double-Fire + Anti Miss
+## Anti Double-Fire + Anti Miss
 
 - **Anti double-fire**: catat `lastRunMinute` per function — satu menit
   hanya sekali, walau ceker jalan 2x.
@@ -43,7 +43,7 @@ Parser cron ditulis sendiri (zero dependency): field → daftar nilai
 - **Zona waktu**: cron dievaluasi di waktu server (WIB untuk VPS kita).
   Per project timezone: milestone lanjutan.
 
-## ⚙️ Konteks & Keamanan (mewarisi M15a)
+## Konteks & Keamanan (mewarisi M15a)
 
 ```js
 // req di sandbox:
@@ -54,7 +54,7 @@ Parser cron ditulis sendiri (zero dependency): field → daftar nilai
 Sandbox yang sama: tanpa host access, timeout berlaku, console
 tertangkap → server log.
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 core/cronParser.ts    → parse & match cron 5-field (zero dependency)
@@ -64,7 +64,7 @@ api/functionRoutes.ts → CRUD menerima schedule + validasi
 tests/m15c-scheduler.test.ts
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] Parser cron: `*`, angka, `*/N`, `A-B`, `A,B`, kombinasi
 - [ ] Match menit-dprecision
@@ -73,7 +73,7 @@ tests/m15c-scheduler.test.ts
 - [ ] Integration test: schedule `* * * * *` → jalan dalam ≤60s (atau unit test parser + match langsung)
 - [ ] Jurnal + commit
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Cron parser ternyata kecil (dan menakutkan kalau salah)
 5 field, 4 syntax (*, N, A-B, A,B, step) — parser-nya hanya ~70 baris.
@@ -105,4 +105,4 @@ Tiga bentuk req, satu runner: prioritas scheduled > trigger > callable
 ditentukan di SATU titik (functionRunner). Tidak ada if/else tersebar —
 kontrak function terdokumentasi rapi di docs/learnings.
 
-## ✅ Status: SELESAI — 13/13 test M15c, 242/242 total — 2026-09-12
+## Status: SELESAI — 13/13 test M15c, 242/242 total — 2026-09-12

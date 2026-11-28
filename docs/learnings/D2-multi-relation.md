@@ -2,7 +2,7 @@
 
 > **Konsep:** relation array, expand array, dan maxSelect validation.
 
-## 🎯 Masalah yang Dipecahkan
+## Masalah yang Dipecahkan
 
 Di M12, satu field relation hanya bisa menunjuk SATU record:
 ```typescript
@@ -15,7 +15,7 @@ Tapi dunia nyata penuh hubungan satu-ke-banyak:
 { name: 'Proyek A', members: ['u1', 'u2', 'u5'] }                 // BANYAK members!
 ```
 
-## 🧠 Keputusan Desain: Simpan sebagai JSON Array
+## Keputusan Desain: Simpan sebagai JSON Array
 
 Cara PocketBase & banyak database dokumen: field relation multi disimpan
 sebagai **JSON array of ids** dalam SATU kolom:
@@ -35,7 +35,7 @@ klasik (post_tags: post_id + tag_id). Untuk gaya dokumen/BaseForge,
 JSON array lebih sederhana dan cukup untuk kebanyakan kasus. PocketBase
 juga memakai pendekatan serupa.
 
-## 📐 Desain
+## Desain
 
 ### 1. Field definition dengan maxSelect
 ```typescript
@@ -78,7 +78,7 @@ multi:  expand.tags  → [{id,name}, {id,name}]    (ARRAY of objects)
 Batch loading tetap dipakai: kumpulkan SEMUA id dari SEMUA array,
 satu query IN(...), lalu petakan kembali per record.
 
-## 📁 Perubahan
+## Perubahan
 
 ```
 fieldTypes.ts   → maxSelect + validasi multi (array, panjang, tipe elemen)
@@ -87,7 +87,7 @@ relations.ts    → expand multi (hasilkan array of objects)
 tests/d2-multi-relation.test.ts → bukti semua skenario
 ```
 
-## ✅ Definisi Selesai
+## Definisi Selesai
 
 - [ ] maxSelect > 1 → nilai disimpan sebagai JSON array
 - [ ] Validasi: nilai non-array ditolak; melebihi maxSelect ditolak
@@ -97,7 +97,7 @@ tests/d2-multi-relation.test.ts → bukti semua skenario
 - [ ] Single relation (maxSelect 1) tetap bekerja seperti M12 (kontrol)
 - [ ] Test lulus + dokumentasi
 
-## 📝 Aha! Moments
+## Aha! Moments
 
 ### Aha! #1 — Satu kolom bisa menampung banyak relasi (JSON array)
 Multi-relation tidak butuh tabel penghubung yang rumit — cukup satu kolom
@@ -125,9 +125,9 @@ Lupa salah satu = data "nyangkut" dalam bentuk mentah. Ini kenapa
 pola "satu tempat untuk satu tipe" (fieldTypes sebagai sumber kebenaran)
 sangat membantu.
 
-### 🎉 D2 SELESAI — relasi sekarang satu-ke-banyak
+### D2 SELESAI — relasi sekarang satu-ke-banyak
 Single (M12) DAN multi (D2) relation bekerja berdampingan, keduanya
 dengan expand + batch loading. Ini menutup hampir semua kebutuhan
 relasi di aplikasi nyata.
 
-## ✅ Status: SELESAI (7/7 test D2, 80/80 total) — 2026-09-11
+## Status: SELESAI (7/7 test D2, 80/80 total) — 2026-09-11
