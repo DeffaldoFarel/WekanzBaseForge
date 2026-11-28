@@ -19,21 +19,45 @@ import { initSchemaTable } from './schema.js';
 const MAX_CACHED_PROJECT_DBS = 100;
 const connections = new Map<string, DatabaseSync>();
 
-/**
- * Mendapatkan koneksi database untuk sebuah project.
- * Membuka koneksi baru (dan meng-cache) kalau belum ada.
- * Menggusur koneksi terlama (LRU) jika melebihi batas kapasitas cache.
- * Melempar error kalau project tidak ditemukan.
- */
-export function getProjectDb(projectId: string): DatabaseSync {
-  // Sudah di-cache? Refresh posisi LRU dan pakai langsung.
-  const cached = connections.get(projectId);
-  if (cached) {
-    connections.delete(projectId);
-    connections.set(projectId, cached);
-    return cached;
-  }
+// Koneksi yang tergusur dari LRU TIDAK langsung ditutup: pemanggil yang
+// sedang memegangnya (request async, function sampai 120s, retry webhook)
+// akan gagal "database is not open". Koneksi itu "pensiun" dulu dan baru
+// ditutup setelah masa tenggang; diminta lagi selama tenggang → dipakai
+// ulang (objek yang sama, tanpa buka file kedua kalinya).
+// Tenggang > MAX_FUNCTION_TIMEOUT_MS (120s) + retry webhook (~50s).
+const DEFAULT_RETIRE_GRACE_MS = 180_000;
+let retireGraceMs = DEFAULT_RETIRE_GRACE_MS;
+const retiring = new Map<string, { db: DatabaseSync; timer: NodeJS.Timeout }>();
 
+function closeQuietly(db: DatabaseSync, checkpoint: boolean): void {
+  try {
+    if (checkpoint) db.exec('PRAGMA wal_checkpoint(PASSIVE)');
+    db.close();
+  } catch {
+    // abaikan kalau sudah tertutup
+  }
+}
+
+function retire(projectId: string, db: DatabaseSync): void {
+  const timer = setTimeout(() => {
+    const entry = retiring.get(projectId);
+    if (entry?.db === db) retiring.delete(projectId);
+    closeQuietly(db, true);
+  }, retireGraceMs);
+  timer.unref(); // jangan menahan proses tetap hidup saat shutdown
+  retiring.set(projectId, { db, timer });
+}
+
+function evictIfFull(): void {
+  if (connections.size < MAX_CACHED_PROJECT_DBS) return;
+  const oldestEntry = connections.entries().next().value;
+  if (!oldestEntry) return;
+  const [oldestId, oldestDb] = oldestEntry;
+  connections.delete(oldestId);
+  retire(oldestId, oldestDb);
+}
+
+function openProjectDb(projectId: string): DatabaseSync {
   // Pastikan project ada di registry
   const project = getProject(projectId);
   if (!project) {
@@ -45,58 +69,105 @@ export function getProjectDb(projectId: string): DatabaseSync {
     throw new Error(`Database for project '${projectId}' has not been created`);
   }
 
-  // Evict koneksi paling jarang dipakai (LRU) jika cache penuh
-  if (connections.size >= MAX_CACHED_PROJECT_DBS) {
-    const oldestEntry = connections.entries().next().value;
-    if (oldestEntry) {
-      const [oldestId, oldestDb] = oldestEntry;
-      try {
-        oldestDb.exec('PRAGMA wal_checkpoint(PASSIVE)');
-        oldestDb.close();
-      } catch {
-        // abaikan kalau sudah tertutup
-      }
-      connections.delete(oldestId);
-    }
-  }
-
   // Buka koneksi baru + pastikan tabel meta ada
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA busy_timeout = 5000'); // Ops-1: tunggu lock, jangan gagal seketika
   initSchemaTable(db);
+  return db;
+}
 
+/**
+ * Mendapatkan koneksi database untuk sebuah project.
+ * Membuka koneksi baru (dan meng-cache) kalau belum ada.
+ * Menggusur koneksi terlama (LRU) jika melebihi batas kapasitas cache —
+ * koneksi tergusur ditutup setelah masa tenggang, bukan seketika.
+ * Melempar error kalau project tidak ditemukan.
+ */
+export function getProjectDb(projectId: string): DatabaseSync {
+  // Sudah di-cache? Refresh posisi LRU dan pakai langsung.
+  const cached = connections.get(projectId);
+  if (cached) {
+    connections.delete(projectId);
+    connections.set(projectId, cached);
+    return cached;
+  }
+
+  // Masih dalam masa tenggang? Hidupkan kembali objek yang sama.
+  const retired = retiring.get(projectId);
+  if (retired) {
+    clearTimeout(retired.timer);
+    retiring.delete(projectId);
+    evictIfFull();
+    connections.set(projectId, retired.db);
+    return retired.db;
+  }
+
+  const db = openProjectDb(projectId);
+  evictIfFull();
   connections.set(projectId, db);
   return db;
 }
 
 /**
+ * Jalankan `work` dengan DB project TANPA mengubah cache LRU. Untuk loop
+ * latar belakang yang menyapu SEMUA project (scheduler tiap 30s, token
+ * cleanup): lewat getProjectDb mereka akan mengaduk cache dan menggusur
+ * koneksi project yang sedang aktif. Koneksi yang sudah terbuka dipakai;
+ * kalau belum, dibuka sementara lalu ditutup setelah `work` selesai.
+ * `work` harus SINKRON — koneksi sementara tidak boleh disimpan.
+ */
+export function withProjectDbPeek<T>(projectId: string, work: (db: DatabaseSync) => T): T {
+  const open = connections.get(projectId) ?? retiring.get(projectId)?.db;
+  if (open) return work(open);
+  const temp = openProjectDb(projectId);
+  try {
+    return work(temp);
+  } finally {
+    closeQuietly(temp, false);
+  }
+}
+
+/** Untuk test/observabilitas: jumlah koneksi aktif & yang sedang pensiun. */
+export function projectDbCacheStats(): { open: number; retiring: number } {
+  return { open: connections.size, retiring: retiring.size };
+}
+
+/** Untuk test: ubah masa tenggang penutupan koneksi tergusur. */
+export function setProjectDbRetireGraceMs(ms: number | null): void {
+  retireGraceMs = ms ?? DEFAULT_RETIRE_GRACE_MS;
+}
+
+/**
  * Menutup koneksi sebuah project (misalnya saat project dihapus).
+ * Segera — termasuk yang sedang pensiun (file project akan dihapus).
  */
 export function closeProjectDb(projectId: string): void {
   const db = connections.get(projectId);
   if (db) {
-    try {
-      db.close();
-    } catch {
-      // abaikan kalau sudah tertutup
-    }
+    closeQuietly(db, false);
     connections.delete(projectId);
+  }
+  const retired = retiring.get(projectId);
+  if (retired) {
+    clearTimeout(retired.timer);
+    closeQuietly(retired.db, false);
+    retiring.delete(projectId);
   }
 }
 
 /**
- * Menutup SEMUA koneksi (saat server shutdown).
+ * Menutup SEMUA koneksi (saat server shutdown), termasuk yang sedang pensiun.
  */
 export function closeAllProjectDbs(): void {
   for (const [id, db] of connections.entries()) {
-    try {
-      db.exec('PRAGMA wal_checkpoint(PASSIVE)');
-      db.close();
-    } catch {
-      // abaikan
-    }
+    closeQuietly(db, true);
     connections.delete(id);
+  }
+  for (const [id, { db, timer }] of retiring.entries()) {
+    clearTimeout(timer);
+    closeQuietly(db, true);
+    retiring.delete(id);
   }
 }
 
@@ -120,7 +191,9 @@ export function getProjectResourceCounts(projectId: string): ProjectResourceCoun
   };
 
   try {
-    const db = getProjectDb(projectId);
+    // Dipanggil untuk SETIAP project di daftar dashboard → peek, jangan
+    // mengaduk cache LRU milik project yang sedang aktif.
+    withProjectDbPeek(projectId, (db) => {
     const tables = db
       .prepare(
         "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('_collections', '_auth_users', '_functions', '_bucket_files')"
@@ -144,6 +217,7 @@ export function getProjectResourceCounts(projectId: string): ProjectResourceCoun
       const row = db.prepare('SELECT COUNT(*) as c FROM _bucket_files').get() as { c: number } | undefined;
       counts.storageFiles = row?.c ?? 0;
     }
+    });
   } catch {
     // Project DB mungkin belum diinisialisasi
   }

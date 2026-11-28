@@ -12,7 +12,7 @@
 // ============================================================================
 
 import { listProjects, type ProjectRow } from './platformDb.js';
-import { getProjectDb } from './projectDbManager.js';
+import { withProjectDbPeek } from './projectDbManager.js';
 import { cleanupExpiredTokens } from '../auth/tokens.js';
 
 export interface TokenCleanupSummary {
@@ -40,15 +40,17 @@ export function cleanExpiredTokensAcrossProjects(
 
   for (const p of projects) {
     try {
-      const db = getProjectDb(p.id);
-      // Cek apakah tabel _auth_tokens ada pada project ini
-      const tableExists = db
-        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='_auth_tokens'")
-        .get();
-      if (!tableExists) continue;
+      // Peek: menyapu SEMUA project tidak boleh menggusur koneksi aktif dari LRU
+      const cleaned = withProjectDbPeek(p.id, (db) => {
+        // Cek apakah tabel _auth_tokens ada pada project ini
+        const tableExists = db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='_auth_tokens'")
+          .get();
+        return tableExists ? cleanupExpiredTokens(db) : null;
+      });
+      if (cleaned === null) continue;
 
       projectsScanned++;
-      const cleaned = cleanupExpiredTokens(db);
       tokensCleaned += cleaned;
     } catch {
       // Abaikan bila project belum diinisialisasi atau file DB sedang tidak tersedia

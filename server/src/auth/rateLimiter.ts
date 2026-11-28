@@ -51,14 +51,32 @@ function ensureRedis(): void {
  * sebelum 'ready' fired. Tanpa wait, request-request awam selamanya jatuh ke
  * memory fallback padahal Redis dikonfigurasi. Pola produksi: timeout singkat
  * (2s) — kalau Redis tak ready juga, lanjut fallback supaya server tetap hidup.
+ *
+ * Tunggu HANYA SEKALI (jendela koneksi awal, dibagi semua request yang datang
+ * bersamaan). Dulu tiap panggilan menunggu sampai 2s selama Redis mati → setiap
+ * login/register/search lambat 2s. Setelah jendela awal, Redis yang mati
+ * langsung jatuh ke memory; begitu ioredis reconnect ('ready'), jalur Redis
+ * otomatis dipakai lagi.
  */
+let initialWait: Promise<void> | null = null;
+
 async function waitForRedisReady(maxMs = 2000): Promise<void> {
   ensureRedis();
-  if (!redis || redisAvailable) return;
-  const start = Date.now();
-  while (!redisAvailable && Date.now() - start < maxMs) {
-    await new Promise((r) => setTimeout(r, 20));
+  const client = redis;
+  if (!client || redisAvailable) return;
+  if (!initialWait) {
+    initialWait = new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        client.off('ready', done);
+        resolve();
+      };
+      const timer = setTimeout(done, maxMs);
+      timer.unref();
+      client.once('ready', done);
+    });
   }
+  await initialWait;
 }
 
 // ─── Lua script: fixed window ATOMIK ────────────────────────────────────────

@@ -244,7 +244,9 @@ export function createPublicRouter(): Router {
     try {
       const searchQ = req.query.get('search') ?? undefined; // M17b
       if (searchQ) {
-        const ip = req.raw.socket.remoteAddress ?? 'unknown';
+        // TRUST_PROXY-aware (AUD-1-01) — IP socket mentah di belakang Caddy =
+        // IP proxy → semua user berbagi satu jatah search per project.
+        const ip = clientIpFromRequest(req);
         const allowed = await checkSearchRateLimit(req.params.pid, ip);
         if (!allowed) {
           res.status(429).json({

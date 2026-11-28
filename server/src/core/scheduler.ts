@@ -19,7 +19,7 @@ import { cronMatchesInTimezone } from './cronParser.js';
 import { runFunctionCode, FunctionRunResult } from './functionRunner.js';
 import { fireTriggersSafe } from './triggerExecutor.js';
 import { listProjects } from './platformDb.js';
-import { getProjectDb } from './projectDbManager.js';
+import { getProjectDb, withProjectDbPeek } from './projectDbManager.js';
 import { getCollectionByName } from './schema.js';
 import { realtimeHub } from './realtime.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -82,62 +82,67 @@ class Scheduler {
     // M13-fix: bawa projectId bersama db — tulisan $db dari function cron
     // harus bisa di-broadcast ke subscriber SSE project yang benar.
     // Provider test (customProviders) tidak punya pid → realtime skip.
-    const dbs: { db: DatabaseSync; projectId?: string }[] = [];
     if (this.customProviders) {
       for (const provider of this.customProviders) {
+        let db: DatabaseSync;
+        let due: StoredFunction[];
         try {
-          dbs.push({ db: provider() });
+          db = provider();
+          due = this.dueFunctions(listFunctions(db), now, minuteKey);
         } catch {
-          // DB belum siap
+          continue; // DB belum siap — coba menit depan
         }
+        for (const fn of due) this.fire(fn, now, minuteKey, db);
       }
-    } else {
-      let projects;
-      try {
-        projects = listProjects();
-      } catch {
-        return; // Platform DB belum siap / belum ada tabel projects
-      }
-      for (const project of projects) {
-        try {
-          dbs.push({ db: getProjectDb(project.id), projectId: project.id });
-        } catch {
-          // DB project belum siap atau file belum ada
-        }
-      }
+      return;
     }
 
-    for (const providerDb of dbs) {
-      let functions: StoredFunction[];
+    let projects;
+    try {
+      projects = listProjects();
+    } catch {
+      return; // Platform DB belum siap / belum ada tabel projects
+    }
+    for (const project of projects) {
+      // Cek jadwal lewat PEEK: menyapu semua project tiap 30s lewat
+      // getProjectDb dulu mengaduk cache LRU (>100 project → koneksi project
+      // aktif tergusur terus). Koneksi cache hanya diambil bila ada job.
+      let due: StoredFunction[];
+      let db: DatabaseSync;
       try {
-        functions = listFunctions(providerDb.db);
+        due = withProjectDbPeek(project.id, (peekDb) =>
+          this.dueFunctions(listFunctions(peekDb), now, minuteKey)
+        );
+        if (due.length === 0) continue;
+        db = getProjectDb(project.id);
       } catch {
-        continue; // DB project belum siap — coba menit depan
+        continue; // DB project belum siap atau file belum ada
       }
+      for (const fn of due) this.fire(fn, now, minuteKey, db, project.id);
+    }
+  }
 
-      for (const fn of functions) {
-        if (!fn.enabled || !fn.schedule) continue;
-
-        // Anti double-fire: function+menit hanya sekali (lintas project aman
-        // karena nama function unique per project dan provider diperulang)
-        const runKey = `${fn.id}:${minuteKey}`;
-        if (this.lastRunMinute.has(runKey)) continue;
-
+  private dueFunctions(functions: StoredFunction[], now: Date, minuteKey: string): StoredFunction[] {
+    return functions.filter(
+      (fn) =>
+        fn.enabled &&
+        !!fn.schedule &&
+        // Anti double-fire: function+menit hanya sekali
+        !this.lastRunMinute.has(`${fn.id}:${minuteKey}`) &&
         // M39: evaluasi cron dalam timezone function (default UTC)
-        // fn.timezone = IANA name (e.g. "Asia/Jakarta") — Intl.DateTimeFormat
-        // handle DST otomatis, tidak perlu hard-coded offset
-        if (!scheduleMatches(fn, now)) continue;
+        scheduleMatches(fn, now)
+    );
+  }
 
-        // Tandai SEBELUM run — kalau crash, tetap tidak diulang menit ini
-        this.lastRunMinute.set(runKey, minuteKey);
-        this.runScheduled(fn, now, providerDb.db, providerDb.projectId);
+  private fire(fn: StoredFunction, now: Date, minuteKey: string, db: DatabaseSync, projectId?: string): void {
+    // Tandai SEBELUM run — kalau crash, tetap tidak diulang menit ini
+    this.lastRunMinute.set(`${fn.id}:${minuteKey}`, minuteKey);
+    this.runScheduled(fn, now, db, projectId);
 
-        // Cegah Map tumbuh tanpa batas: buang run key lama (> 2 menit)
-        if (this.lastRunMinute.size > 1000) {
-          for (const key of this.lastRunMinute.keys()) {
-            if (!key.endsWith(minuteKey)) this.lastRunMinute.delete(key);
-          }
-        }
+    // Cegah Map tumbuh tanpa batas: buang run key menit-menit lama
+    if (this.lastRunMinute.size > 1000) {
+      for (const key of this.lastRunMinute.keys()) {
+        if (!key.endsWith(minuteKey)) this.lastRunMinute.delete(key);
       }
     }
   }
