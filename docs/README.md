@@ -19,7 +19,6 @@
 | [Backup & Restore](./backup-restore.md) | Backup `VACUUM INTO`, jadwal otomatis, dan prosedur restore. |
 | [Production Deployment](./deployment.md) | Deploy ke VPS Linux dengan systemd, Caddy (HTTPS otomatis), dan Redis opsional. |
 | [Comparison](../COMPARISON.md) | Perbandingan fitur dengan PocketBase, Supabase, dan Appwrite. |
-| [Architecture Journal](./learnings/README.md) | Catatan teknis per milestone pengembangan: keputusan desain dan alasannya. |
 
 ---
 

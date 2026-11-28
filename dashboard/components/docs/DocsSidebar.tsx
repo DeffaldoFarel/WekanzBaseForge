@@ -7,8 +7,6 @@ import { BookOpen, ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { DocsGroup } from "@/lib/docs";
 
-const COLLAPSED_COUNT = 3;
-
 function hrefFor(slug: string) {
   return slug ? `/docs/${slug}` : "/docs";
 }
@@ -17,24 +15,13 @@ function DocsNav({ groups, pathname }: { groups: DocsGroup[]; pathname: string |
   return (
     <nav className="space-y-5">
       {groups.map((group) => {
-        const groupActive =
-          !!group.indexSlug &&
-          (pathname === hrefFor(group.indexSlug) || group.items.some((i) => pathname === hrefFor(i.slug)));
-        const collapsed = !!group.indexSlug && !groupActive && group.items.length > COLLAPSED_COUNT;
-        const items = collapsed ? group.items.slice(0, COLLAPSED_COUNT) : group.items;
         return (
           <div key={group.label}>
             <div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-1.5 px-2">
-              {group.indexSlug ? (
-                <Link href={hrefFor(group.indexSlug)} className="hover:text-foreground transition-colors">
-                  {group.label}
-                </Link>
-              ) : (
-                group.label
-              )}
+              {group.label}
             </div>
             <div className="space-y-0.5">
-              {items.map((item) => {
+              {group.items.map((item) => {
                 const href = hrefFor(item.slug);
                 const active = pathname === href;
                 return (
@@ -54,14 +41,6 @@ function DocsNav({ groups, pathname }: { groups: DocsGroup[]; pathname: string |
                   </Link>
                 );
               })}
-              {collapsed && group.indexSlug && (
-                <Link
-                  href={hrefFor(group.indexSlug)}
-                  className="block px-2.5 py-1.5 rounded-md text-[13px] text-muted-foreground hover:text-foreground hover:bg-accent/60"
-                >
-                  View all {group.items.length} entries
-                </Link>
-              )}
             </div>
           </div>
         );

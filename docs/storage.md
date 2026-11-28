@@ -122,8 +122,6 @@ val url = bf.files.getBucketUrl(res.fileId) // serahkan ke Coil/Glide
 
 ## Migrasi dari Appwrite / Firebase
 
-Field `fileId` pada upload memungkinkan **ID deterministik** sehingga URL lama bisa
-dipetakan 1:1 tanpa mengubah konten yang sudah ada. Pola yang terbukti: pertahankan
-`fileId` asal, lalu rewrite hanya host-nya. (Lihat jurnal
-[learnings/m69-kotlin-sdk-files](learnings/m69-kotlin-sdk-files.md) untuk pelajaran
-penting soal enkripsi storage Appwrite.)
+Field `fileId` pada upload memungkinkan **ID deterministik**, sehingga URL lama dapat
+dipetakan 1:1 tanpa mengubah konten yang sudah ada: pertahankan `fileId` asal saat
+mengunggah ulang file, lalu ganti hanya bagian host pada URL yang tersimpan.

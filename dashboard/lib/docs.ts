@@ -1,9 +1,9 @@
 // ============================================================================
 // DOCS VIEWER (server-only) — membaca file .md asli dari repo & me-render HTML
 //
-// Sumber: ../docs/*.md (panduan), ../docs/learnings/*.md (jurnal),
-//         ../packages/client/README.md (SDK), ../COMPARISON.md.
-// Aman dari path traversal: segmen slug divalidasi [A-Za-z0-9_-] + tanpa '..'.
+// Sumber: panduan di MAIN_GUIDES (../docs/*.md), ../packages/client/README.md
+//         (SDK) dan ../COMPARISON.md. Hanya dokumen dalam daftar ini yang
+// disajikan (allowlist), sehingga file lain di repo tidak dapat dibuka lewat URL.
 // Link relatif antar-dokumen (mis. "./api-rules.md#contoh") di-resolve terhadap
 // lokasi file sumbernya, lalu dipetakan ke route /docs/…
 // ============================================================================
@@ -17,15 +17,13 @@ const REPO_ROOT = path.join(process.cwd(), "..");
 const DOCS_DIR = path.join(REPO_ROOT, "docs");
 
 export interface DocsEntry {
-  slug: string; // mis. 'getting-started' | 'learnings/M10-oauth2'
+  slug: string; // mis. 'getting-started' | 'sdk'
   title: string;
 }
 
 export interface DocsGroup {
   label: string;
   items: DocsEntry[];
-  /** Halaman indeks grup; sidebar menautkannya saat daftar diringkas. */
-  indexSlug?: string;
 }
 
 export interface TocEntry {
@@ -68,65 +66,29 @@ const SPECIAL_DOCS: DocsEntry[] = [
   { slug: "comparison", title: "Comparison: PocketBase, Supabase, Appwrite" },
 ];
 
-const collator = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+const GUIDE_SLUGS = new Set(
+  MAIN_GUIDES.filter((g) => g.file !== "README.md").map((g) => g.file.replace(/\.md$/, ""))
+);
 
-/** Urutan jurnal: milestone (M..), pendalaman database (B/D..), lalu operasional. */
-function journalRank(file: string): number {
-  if (/^m\d/i.test(file)) return 0;
-  if (/^[BD]\d*-/.test(file)) return 1;
-  return 2;
-}
-
-function naturalSort(a: string, b: string): number {
-  return journalRank(a) - journalRank(b) || collator.compare(a, b);
-}
-
-/** Daftar dokumen untuk sidebar navigasi (dibaca dari disk setiap request). */
+/** Daftar dokumen untuk sidebar navigasi. */
 export function listDocs(): DocsGroup[] {
   const guides: DocsEntry[] = MAIN_GUIDES.map((g) => ({
     slug: g.file === "README.md" ? "" : g.file.replace(/\.md$/, ""),
     title: g.title,
   }));
-
-  const learnings: DocsEntry[] = [];
-  const learningsDir = path.join(DOCS_DIR, "learnings");
-  if (fs.existsSync(learningsDir)) {
-    const files = fs
-      .readdirSync(learningsDir)
-      .filter((f) => f.endsWith(".md") && f !== "README.md")
-      .sort(naturalSort);
-    for (const f of files) {
-      const name = f.replace(/\.md$/, "");
-      learnings.push({
-        slug: `learnings/${name}`,
-        title: firstTitle(path.join(learningsDir, f), name),
-      });
-    }
-  }
-
-  return [
-    { label: "Guides", items: [...guides, ...SPECIAL_DOCS] },
-    { label: "Architecture Journal", items: learnings, indexSlug: "learnings/README" },
-  ];
+  return [{ label: "Guides", items: [...guides, ...SPECIAL_DOCS] }];
 }
 
-const SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-
-/** Resolve slug (segmen URL) → path file .md absolut. null bila tidak valid/ada. */
+/** Resolve slug (segmen URL) → path file .md absolut. null bila bukan dokumen yang disajikan. */
 export function resolveDocPath(slug: string[]): string | null {
   if (slug.length === 0) return path.join(DOCS_DIR, "README.md");
-  if (slug.length === 1 && slug[0] === "sdk") {
-    return path.join(REPO_ROOT, "packages", "client", "README.md");
-  }
-  if (slug.length === 1 && slug[0] === "comparison") {
-    return path.join(REPO_ROOT, "COMPARISON.md");
-  }
-  // Path traversal guard: setiap segmen harus alfanumerik-terselamat
-  if (slug.some((s) => !SEGMENT_RE.test(s))) return null;
-  const filePath = path.join(DOCS_DIR, ...slug) + ".md";
-  if (!filePath.startsWith(DOCS_DIR)) return null;
-  if (!fs.existsSync(filePath)) return null;
-  return filePath;
+  if (slug.length !== 1) return null;
+  const [name] = slug;
+  if (name === "sdk") return path.join(REPO_ROOT, "packages", "client", "README.md");
+  if (name === "comparison") return path.join(REPO_ROOT, "COMPARISON.md");
+  if (!GUIDE_SLUGS.has(name)) return null;
+  const filePath = path.join(DOCS_DIR, `${name}.md`);
+  return fs.existsSync(filePath) ? filePath : null;
 }
 
 /** Path file .md relatif-repo (POSIX) → route /docs/…; null bila bukan dokumen. */
@@ -134,8 +96,8 @@ function repoPathToRoute(repoPath: string): string | null {
   if (repoPath === "packages/client/README.md") return "/docs/sdk";
   if (repoPath === "COMPARISON.md") return "/docs/comparison";
   if (repoPath === "docs/README.md") return "/docs";
-  const m = repoPath.match(/^docs\/((?:learnings\/)?[A-Za-z0-9][A-Za-z0-9_-]*)\.md$/);
-  return m ? `/docs/${m[1]}` : null;
+  const m = repoPath.match(/^docs\/([A-Za-z0-9][A-Za-z0-9_-]*)\.md$/);
+  return m && GUIDE_SLUGS.has(m[1]) ? `/docs/${m[1]}` : null;
 }
 
 const EXTERNAL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
