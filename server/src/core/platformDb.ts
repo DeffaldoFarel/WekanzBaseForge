@@ -17,6 +17,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+// Siklus import dengan dataPaths.ts aman: keduanya hanya saling memanggil
+// fungsi saat runtime, tidak ada nilai yang dievaluasi saat module-load.
+import { getStorageDir } from './dataPaths.js';
 
 // ─── Resolusi DATA_DIR: LAZY, bukan saat module-load ────────────────────────
 //
@@ -48,7 +51,7 @@ import path from 'node:path';
 
 let cachedDataDir: string | null = null;
 
-/** Direktori akar seluruh data (platform.db, projects/, storage/). */
+/** Direktori akar seluruh data (platform.db, projects/, storage/, backups/). */
 export function getDataDir(): string {
   if (cachedDataDir === null) {
     cachedDataDir = path.resolve(process.env.DATA_DIR ?? '../data');
@@ -320,7 +323,9 @@ export function destroyProjectStorage(projectId: string): void {
   if (fs.existsSync(dir)) {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-  const storageDir = path.join(getDataDir(), 'storage', projectId);
+  // Pakai root yang SAMA dengan storageAdapter (STORAGE_DIR atau default-nya),
+  // bukan path tebakan — kalau beda, file upload project terhapus tertinggal.
+  const storageDir = path.join(getStorageDir(), projectId);
   if (fs.existsSync(storageDir)) {
     fs.rmSync(storageDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

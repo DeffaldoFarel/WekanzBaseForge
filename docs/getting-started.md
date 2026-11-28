@@ -102,9 +102,9 @@ npm run dev:server
 | `NODE_ENV` | — | `production` mengaktifkan pemeriksaan keamanan: server **menolak start** tanpa `JWT_SECRET`, dan CORS hanya mengizinkan origin di `CORS_ALLOWED_ORIGINS`. |
 | `JWT_SECRET` | dev constant | Kunci tanda tangan access token end-user. **Wajib** di produksi. |
 | `OAUTH_SECRET` | turunan `JWT_SECRET` | Kunci enkripsi client secret OAuth, secret MFA, dan kredensial SMTP. Disarankan diisi terpisah di produksi. |
-| `DATA_DIR` | `../data` | Lokasi `platform.db` dan database per project. Relatif terhadap working directory server. |
-| `STORAGE_DIR` | `./data/storage` | Lokasi file upload (backend local disk). Relatif terhadap working directory server. |
-| `BACKUP_DIR` | `./data/backups` | Lokasi file backup. Relatif terhadap working directory server. |
+| `DATA_DIR` | `../data` | Folder akar seluruh data: `platform.db`, database per project, file upload, dan backup. Relatif terhadap working directory server. |
+| `STORAGE_DIR` | `<DATA_DIR>/storage` | Lokasi file upload (backend local disk). Set hanya bila file upload harus berada di luar `DATA_DIR`. |
+| `BACKUP_DIR` | `<DATA_DIR>/backups` | Lokasi file backup. Set hanya bila backup harus berada di luar `DATA_DIR`. |
 | `REDIS_URL` | — | Redis untuk rate limiter persisten. Tanpa ini, rate limiter memakai memori. |
 | `CORS_ALLOWED_ORIGINS` | `*` di luar produksi | Daftar origin (dipisah koma) yang boleh mengakses API dari browser. |
 | `TRUST_PROXY` | `false` | Set `true` hanya bila semua request melewati reverse proxy tepercaya yang menulis `X-Forwarded-For`. |
@@ -114,7 +114,9 @@ npm run dev:server
 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_PREFIX` | — | Backend storage S3-compatible. Bisa juga diatur dari dashboard. |
 | `WEBHOOK_ALLOW_PRIVATE` | `false` | Izinkan webhook ke alamat privat/loopback. Hanya untuk development. |
 
-> **Catatan lokasi data:** `DATA_DIR` default-nya relatif ke *parent* working directory, sedangkan `STORAGE_DIR` dan `BACKUP_DIR` relatif ke working directory itu sendiri. Saat server dijalankan dari folder `server/`, database berada di `data/` (root repo), sementara file upload dan backup berada di `server/data/`. Di produksi, set ketiganya ke path absolut di bawah satu folder agar backup dan migrasi server mudah.
+> **Catatan lokasi data:** tanpa `STORAGE_DIR` dan `BACKUP_DIR`, seluruh state berada di bawah `DATA_DIR`. Saat server dijalankan dari folder `server/`, itu adalah `data/` di root repo. Di produksi, cukup set `DATA_DIR` ke path absolut.
+>
+> **Instalasi lama:** versi sebelumnya menyimpan file upload dan backup di `server/data/storage` dan `server/data/backups` (relatif terhadap working directory server). Bila folder lama itu masih berisi file dan variabel terkait tidak diset, server menulis peringatan `[data]` saat start dan **tidak** memindahkan file secara otomatis. Hentikan server, pindahkan isi folder tersebut ke `<DATA_DIR>/storage` dan `<DATA_DIR>/backups`, lalu start lagi. Alternatifnya, set `STORAGE_DIR` dan `BACKUP_DIR` ke folder lama.
 
 ### Variabel dashboard
 
@@ -171,12 +173,12 @@ WekanzBaseForge/
 ├── docs/                 Dokumentasi dan jurnal arsitektur
 └── data/                 DATA_DIR default (diabaikan git)
     ├── platform.db       Registry project dan akun admin
-    └── projects/
-        └── <projectId>/
-            └── data.db   Database SQLite project
+    ├── projects/
+    │   └── <projectId>/
+    │       └── data.db   Database SQLite project
+    ├── storage/          File upload (STORAGE_DIR default)
+    └── backups/          File backup (BACKUP_DIR default)
 ```
-
-File upload dan backup disimpan di `STORAGE_DIR` dan `BACKUP_DIR` (lihat tabel variabel di atas).
 
 ---
 

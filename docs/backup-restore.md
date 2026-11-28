@@ -9,9 +9,9 @@ BaseForge membuat backup dengan **`VACUUM INTO`**: hasilnya adalah file SQLite u
 * **Manual:** tombol **Backup Now** pada kartu **Backups** di halaman Overview project, atau `POST /api/admin/projects/:pid/backup/run`.
 * **Terjadwal:** pilih **Daily** atau **Weekly** beserta jumlah retensi (1–30) di kartu yang sama, atau lewat `PUT /api/admin/projects/:pid/backup/config`. Backup terlama dihapus otomatis saat retensi terlampaui.
 
-File backup tersimpan di `<BACKUP_DIR>/<projectId>/<timestamp>.db`, disertai file metadata `.json`. Default `BACKUP_DIR` adalah `./data/backups` relatif terhadap working directory server. Gunakan `GET .../backup/list` dan `GET .../backup/download/:filename` untuk melihat dan mengunduhnya. Daftar endpoint lengkap ada di [REST API Reference](./api-reference.md#9-backup-terjadwal).
+File backup tersimpan di `<BACKUP_DIR>/<projectId>/<timestamp>.db`, disertai file metadata `.json`. Default `BACKUP_DIR` adalah `<DATA_DIR>/backups`. Gunakan `GET .../backup/list` dan `GET .../backup/download/:filename` untuk melihat dan mengunduhnya. Daftar endpoint lengkap ada di [REST API Reference](./api-reference.md#9-backup-terjadwal).
 
-Backup per project hanya mencakup database project. File upload (`STORAGE_DIR`) dan `platform.db` (akun admin dan daftar project) perlu dicadangkan terpisah — lihat [Production Deployment](./deployment.md#6-backup-dan-pindah-server).
+Backup per project hanya mencakup database project. File upload (`STORAGE_DIR`, default `<DATA_DIR>/storage`) dan `platform.db` (akun admin dan daftar project) perlu dicadangkan terpisah — lihat [Production Deployment](./deployment.md#6-backup-dan-pindah-server).
 
 > **Prinsip:** backup yang belum pernah dicoba dipulihkan belum dapat dianggap backup. Lakukan latihan restore (di bawah) secara berkala.
 

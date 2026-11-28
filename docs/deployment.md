@@ -86,10 +86,9 @@ NODE_ENV=production
 JWT_SECRET=<string acak, minimal 32 karakter>
 OAUTH_SECRET=<string acak lain, minimal 32 karakter>
 
-# Satukan semua state di satu folder agar backup dan pindah server mudah
+# Seluruh state (database, file upload, backup) berada di folder ini.
+# STORAGE_DIR dan BACKUP_DIR default ke <DATA_DIR>/storage dan <DATA_DIR>/backups.
 DATA_DIR=/home/ubuntu/baseforge-data
-STORAGE_DIR=/home/ubuntu/baseforge-data/storage
-BACKUP_DIR=/home/ubuntu/baseforge-data/backups
 
 # Di belakang Caddy: percayai X-Forwarded-For dan pakai origin publik untuk link
 TRUST_PROXY=true
@@ -222,7 +221,7 @@ Caddy menerbitkan sertifikat Let's Encrypt otomatis setelah DNS mengarah ke serv
 
 ## 6. Backup dan Pindah Server
 
-Dengan konfigurasi di langkah 3, seluruh state berada di satu folder (`/home/ubuntu/baseforge-data`): `platform.db`, database per project, file upload, dan backup terjadwal.
+Dengan konfigurasi di langkah 3, seluruh state berada di satu folder (`/home/ubuntu/baseforge-data`): `platform.db`, database per project, file upload (`storage/`), dan backup terjadwal (`backups/`). Bila Anda men-set `STORAGE_DIR` atau `BACKUP_DIR` ke tempat lain, cadangkan folder itu juga.
 
 ```bash
 mkdir -p ~/backups

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { getPlatformDb } from './platformDb.js';
+import { getStorageDir } from './dataPaths.js';
 import { generateId } from './router.js';
 import { S3Config, s3Put, s3Get, s3Delete, s3List, s3HeadBucket, s3BucketKey } from './s3.js';
 import { encryptSecret, decryptSecret } from './secretsStore.js';
@@ -46,7 +47,7 @@ export interface StorageAdapter {
 // ─── LocalDiskAdapter (default — behaviour identik storage.ts lama) ─────────
 
 function storageRoot(): string {
-  return process.env.STORAGE_DIR ?? path.join(process.cwd(), 'data', 'storage');
+  return getStorageDir(); // STORAGE_DIR, atau <DATA_DIR>/storage
 }
 
 function localPath(projectId: string, storedName: string): string {

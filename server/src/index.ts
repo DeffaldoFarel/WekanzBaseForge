@@ -10,6 +10,7 @@
 
 import http from 'node:http';
 import { initPlatformDb } from './core/platformDb.js';
+import { warnAboutLegacyDataDirs } from './core/dataPaths.js';
 import { createAdminRouter } from './api/adminRoutes.js';
 import { createDatabaseRouter } from './api/databaseRoutes.js';
 import { createProjectAuthRouter } from './api/authRoutes.js';
@@ -76,6 +77,11 @@ async function main(): Promise<void> {
   // Inisialisasi database platform
   initPlatformDb();
   console.log('📦 Platform DB ready');
+
+  // STORAGE_DIR/BACKUP_DIR dulu default ke <cwd>/data/...; sekarang ke
+  // <DATA_DIR>/storage dan <DATA_DIR>/backups. Ingatkan instalasi lama yang
+  // masih punya file di lokasi lama (tidak dipindahkan otomatis).
+  warnAboutLegacyDataDirs();
 
   // Susun router: gabungkan routes platform (M00) + database admin (M05u)
   // + project auth (M09u) + public records + rules admin (M11)

@@ -9,7 +9,7 @@
 //   schedule: 'daily' | 'weekly' | 'off' (default: 'off')
 //   retention: jumlah backup yang disimpan (default: 7)
 //
-// Layout backup: <DATA_DIR>/backups/<projectId>/<timestamp>.db
+// Layout backup: <BACKUP_DIR>/<projectId>/<timestamp>.db (default BACKUP_DIR: <DATA_DIR>/backups)
 // File metadata: <timestamp>.json (size, duration, status)
 //
 // Retensi: setelah backup baru, hapus backup LAMA yang melebihi retention.
@@ -20,6 +20,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { getPlatformDb, listProjects, getProject, projectDbPath } from './platformDb.js';
 import { getProjectDb } from './projectDbManager.js';
+import { getBackupDir } from './dataPaths.js';
 
 // ─── Konfigurasi ─────────────────────────────────────────────────────────────
 
@@ -40,7 +41,7 @@ export interface BackupInfo {
 const DEFAULT_CONFIG: BackupConfig = { schedule: 'off', retention: 7 };
 
 function backupRoot(): string {
-  return process.env.BACKUP_DIR ?? path.join(process.cwd(), 'data', 'backups');
+  return getBackupDir(); // BACKUP_DIR, atau <DATA_DIR>/backups
 }
 
 function projectBackupDir(projectId: string): string {

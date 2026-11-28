@@ -20,6 +20,7 @@ import sharp from 'sharp';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getStorageDir } from './dataPaths.js';
 
 // ─── Format thumb yang didukung PocketBase ──────────────────────────────────
 
@@ -72,7 +73,7 @@ export async function getThumb(
   }
 
   // ── Cache path: <projectDir>/thumbs_<filename>/<sizeSpec>_<filename> ──
-  const dir = path.join(process.env.STORAGE_DIR ?? path.join(process.cwd(), 'data', 'storage'), projectId);
+  const dir = path.join(getStorageDir(), projectId);
   // Record-file legacy cache retains its path; bucket callers supply the
   // committed stored_name. Hashing ID + version isolates projects/users and
   // prevents an old same-name thumbnail from crossing an overwrite/reuse.
@@ -133,7 +134,7 @@ export async function getThumb(
 // ─── Hapus semua thumb saat file asli dihapus ───────────────────────────────
 
 export function deleteThumbs(projectId: string, filename: string): void {
-  const dir = path.join(process.env.STORAGE_DIR ?? path.join(process.cwd(), 'data', 'storage'), projectId);
+  const dir = path.join(getStorageDir(), projectId);
   const thumbDir = path.join(dir, `thumbs_${filename}`);
   try {
     fs.rmSync(thumbDir, { recursive: true, force: true });
