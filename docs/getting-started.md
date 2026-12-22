@@ -100,7 +100,7 @@ npm run dev:server
 |---|---|---|
 | `PORT` | `5100` | API server port. |
 | `NODE_ENV` | — | `production` enables safety checks: the server **refuses to start** without `JWT_SECRET`, and CORS only allows the origins in `CORS_ALLOWED_ORIGINS`. |
-| `JWT_SECRET` | dev constant | Signing key for end-user access tokens. **Required** in production. |
+| `JWT_SECRET` | `ADMIN_PASSWORD`, else a random secret in `<DATA_DIR>/.instance-secret` | Signing key for end-user access tokens. **Required** in production. |
 | `OAUTH_SECRET` | derived from `JWT_SECRET` | Encryption key for OAuth client secrets, MFA secrets and SMTP credentials. Set it separately in production. |
 | `DATA_DIR` | `../data` | Root folder for all data: `platform.db`, per-project databases, uploaded files and backups. Relative to the server's working directory. |
 | `STORAGE_DIR` | `<DATA_DIR>/storage` | Location of uploaded files (local disk backend). Set it only if uploads must live outside `DATA_DIR`. |

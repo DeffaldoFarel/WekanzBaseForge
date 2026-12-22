@@ -40,6 +40,7 @@ import { registerShutdownHandlers } from './core/lifecycle.js';
 import { productionSecretGate } from './platform/prodSecrets.js';
 import { corsMiddleware } from './core/serverMiddleware.js'; // AUD-8-O1/O2
 import { Router, type Middleware } from './core/router.js';
+import { signingSecret, instanceSecretPath } from './platform/instanceSecret.js';
 
 const PORT = parseInt(process.env.PORT ?? '5100', 10);
 
@@ -77,6 +78,14 @@ async function main(): Promise<void> {
   // Inisialisasi database platform
   initPlatformDb();
   console.log('📦 Platform DB ready');
+
+  if (!process.env.JWT_SECRET && !process.env.ADMIN_PASSWORD) {
+    signingSecret(); // buat file secret sekarang, bukan saat request pertama
+    console.warn(
+      `[security] JWT_SECRET is not set — using the random secret in ${instanceSecretPath()}. ` +
+        'Keep that file together with your data.'
+    );
+  }
 
   // STORAGE_DIR/BACKUP_DIR dulu default ke <cwd>/data/...; sekarang ke
   // <DATA_DIR>/storage dan <DATA_DIR>/backups. Ingatkan instalasi lama yang

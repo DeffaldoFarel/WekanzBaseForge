@@ -28,7 +28,7 @@ export function productionSecretGate(): SecretGateResult {
     return {
       fatal:
         'JWT_SECRET is required when NODE_ENV=production. Without it, user access tokens would be signed ' +
-        'with the admin password (or the built-in dev constant — forgeable by anyone). Set JWT_SECRET to a long, ' +
+        'with the admin password or a secret generated inside the data folder. Set JWT_SECRET to a long, ' +
         'random string before starting the server.',
       warn: null,
     };

@@ -40,7 +40,7 @@
 * **Event-Driven Triggers & Schedulers:** Execute on database mutations (`create`, `update`, `delete` with pre/post snapshots) or on cron schedules with native IANA timezone evaluation (e.g., `Asia/Jakarta`, `America/New_York`, `UTC`).
 
 ### 3. 🔐 Enterprise-Grade Authentication & Identity
-* **Cryptographic Security:** Scrypt and Argon2 password hashing with timing-safe comparison.
+* **Cryptographic Security:** Scrypt password hashing with timing-safe comparison.
 * **Multi-Provider OAuth2:** Turnkey social authentication for **Google, GitHub, Microsoft, Discord, GitLab, and Facebook**.
 * **Two-Factor Authentication (TOTP MFA):** Native RFC 6238 implementation with QR enrollment, timed challenge tokens, and single-use hashed recovery codes.
 * **Granular Profile Schemas (Ops-16):** Extend user profiles with strongly-typed custom attributes (`role`, `tier`, `metadata`) without breaking base auth schema.
@@ -82,7 +82,7 @@
 | **Multi-Tenancy** | **Native per-file SQLite** | Single tenant / multi-process | PostgreSQL Schemas | Single database shared |
 | **Serverless Sandbox** | **V8 Isolate (`isolated-vm`)** | Go hooks / JS VM (no memory cap) | Deno Edge (External network) | OpenRuntimes (Docker) |
 | **In-Process Database Access** | **✅ Zero latency via `$db`** | ✅ Via Go / JS | ❌ Over HTTP/Postgres pool | ❌ Over HTTP |
-| **Multi-Provider OAuth2** | **✅ 7 Providers Built-in** | ✅ Extensive | ✅ Extensive | ✅ Extensive |
+| **Multi-Provider OAuth2** | **✅ 6 Providers Built-in** | ✅ Extensive | ✅ Extensive | ✅ Extensive |
 | **TOTP Multi-Factor Auth** | **✅ RFC 6238 Built-in** | ❌ (Custom plugins) | ✅ Built-in | ✅ Built-in |
 | **Realtime Subscriptions** | **✅ Native SSE** | ✅ SSE | ✅ WebSocket (Realtime server) | ✅ WebSocket |
 | **Outbound Webhooks** | **✅ HMAC-SHA256 + Retries** | ❌ (Requires hooks code) | ✅ Database webhooks | ✅ Webhooks engine |
@@ -191,7 +191,25 @@ cd server && npm run build
 cd ../dashboard && npm run build
 ```
 
-### 2. Example Systemd Service Configuration
+### 2. Environment File
+
+The server does not read a `.env` file by itself, so the systemd unit loads it with `EnvironmentFile=`. With `NODE_ENV=production` the server refuses to start without `JWT_SECRET`.
+
+```bash
+cd /home/ubuntu/WekanzBaseForge
+cat > server/.env <<EOF
+NODE_ENV=production
+PORT=5100
+DATA_DIR=/home/ubuntu/WekanzBaseForge/data
+JWT_SECRET=$(openssl rand -hex 32)
+OAUTH_SECRET=$(openssl rand -hex 32)
+EOF
+chmod 600 server/.env
+```
+
+Run this once: changing `OAUTH_SECRET` later makes stored OAuth, MFA, SMTP and function secrets unreadable. See [Production Deployment](docs/deployment.md) for the other variables.
+
+### 3. Example Systemd Service Configuration
 
 **`/etc/systemd/system/baseforge-server.service`:**
 ```ini
@@ -206,9 +224,7 @@ WorkingDirectory=/home/ubuntu/WekanzBaseForge/server
 ExecStart=/usr/bin/node dist/index.js
 Restart=always
 RestartSec=5
-Environment=NODE_ENV=production
-Environment=PORT=5100
-Environment=DATA_DIR=/home/ubuntu/WekanzBaseForge/data
+EnvironmentFile=/home/ubuntu/WekanzBaseForge/server/.env
 
 [Install]
 WantedBy=multi-user.target
@@ -233,7 +249,7 @@ Environment=NODE_ENV=production
 WantedBy=multi-user.target
 ```
 
-### 3. Example Caddy Configuration (`/etc/caddy/Caddyfile`)
+### 4. Example Caddy Configuration (`/etc/caddy/Caddyfile`)
 ```caddy
 baseforge.wekanz.id {
     encode zstd gzip

@@ -221,7 +221,7 @@ Caddy issues a Let's Encrypt certificate automatically once DNS points at the se
 
 ## 6. Backups and Server Migration
 
-With the configuration from step 3, all state lives in one folder (`/home/ubuntu/baseforge-data`): `platform.db`, the per-project databases, uploaded files (`storage/`) and scheduled backups (`backups/`). If you point `STORAGE_DIR` or `BACKUP_DIR` elsewhere, back those folders up as well.
+With the configuration from step 3, all state lives in one folder (`/home/ubuntu/baseforge-data`): `platform.db`, the per-project databases, uploaded files (`storage/`) and scheduled backups (`backups/`). If the server ever ran without `JWT_SECRET`, the folder also holds `.instance-secret`; keep it with the data. If you point `STORAGE_DIR` or `BACKUP_DIR` elsewhere, back those folders up as well.
 
 ```bash
 mkdir -p ~/backups

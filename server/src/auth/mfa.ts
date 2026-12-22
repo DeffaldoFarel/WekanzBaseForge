@@ -14,6 +14,7 @@
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { verifyTotp, verifyTotpCounter, generateTotpSecret, generateRecoveryCodes, hashRecoveryCode, base32Decode } from './totp.js';
+import { encryptionKey, decryptWithFallback } from '../platform/instanceSecret.js';
 
 // ─── Tabel ────────────────────────────────────────────────────────────────────
 
@@ -49,21 +50,11 @@ interface MfaRow {
 
 // ─── Enkripsi secret (pola M10/M23, salt unik MFA) ────────────────────────────
 
-let cachedKey: Buffer | null = null;
-function encryptionKey(): Buffer {
-  if (cachedKey) return cachedKey;
-  const secret =
-    process.env.OAUTH_SECRET ??
-    process.env.JWT_SECRET ??
-    process.env.ADMIN_PASSWORD ??
-    'dev-only-insecure-secret-change-me';
-  cachedKey = crypto.scryptSync(secret, 'baseforge-mfa-encryption-salt', 32);
-  return cachedKey;
-}
+const KEY_SALT = 'baseforge-mfa-encryption-salt';
 
 function enc(plaintext: string): string {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(KEY_SALT), iv);
   const out = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), out.toString('base64')].join(':');
 }
@@ -71,9 +62,12 @@ function enc(plaintext: string): string {
 function dec(payload: string): string {
   const [v, ivB64, tagB64, dataB64] = payload.split(':');
   if (v !== 'v1') throw new Error('Unrecognized MFA secret format');
-  const d = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(ivB64, 'base64'));
-  d.setAuthTag(Buffer.from(tagB64, 'base64'));
-  return Buffer.concat([d.update(Buffer.from(dataB64, 'base64')), d.final()]).toString('utf8');
+  return decryptWithFallback(
+    KEY_SALT,
+    Buffer.from(ivB64, 'base64'),
+    Buffer.from(tagB64, 'base64'),
+    Buffer.from(dataB64, 'base64')
+  );
 }
 
 // ─── Status & lifecycle ───────────────────────────────────────────────────────

@@ -21,6 +21,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
+import { encryptionKey, decryptWithFallback } from '../platform/instanceSecret.js';
 
 // ─── Batas (kecil & ketat: secrets = credential, bukan blob) ─────────────────
 
@@ -60,23 +61,12 @@ export function initSecretsTable(db: DatabaseSync): void {
 
 // ─── Enkripsi (skema mfa.ts/mailer.ts — scrypt-derivasi + AES-256-GCM) ───────
 
-let cachedKey: Buffer | null = null;
-
-function encryptionKey(): Buffer {
-  if (cachedKey) return cachedKey;
-  const secret =
-    process.env.OAUTH_SECRET ??
-    process.env.JWT_SECRET ??
-    process.env.ADMIN_PASSWORD ??
-    'dev-only-insecure-secret-change-me';
-  cachedKey = crypto.scryptSync(secret, 'baseforge-secrets-v1', 32);
-  return cachedKey;
-}
+const KEY_SALT = 'baseforge-secrets-v1';
 
 /** Enkripsi plaintext → 'v1:ivB64:authTagB64:dataB64'. */
 export function encryptSecret(plaintext: string): string {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(KEY_SALT), iv);
   const out = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), out.toString('base64')].join(':');
 }
@@ -89,9 +79,12 @@ export function decryptSecret(payload: string): string {
   }
   const [, ivB64, tagB64, dataB64] = parts;
   try {
-    const d = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), Buffer.from(ivB64, 'base64'));
-    d.setAuthTag(Buffer.from(tagB64, 'base64'));
-    return Buffer.concat([d.update(Buffer.from(dataB64, 'base64')), d.final()]).toString('utf8');
+    return decryptWithFallback(
+      KEY_SALT,
+      Buffer.from(ivB64, 'base64'),
+      Buffer.from(tagB64, 'base64'),
+      Buffer.from(dataB64, 'base64')
+    );
   } catch {
     throw new SecretsStoreError('failed to decrypt secret (wrong key or corrupted data)');
   }

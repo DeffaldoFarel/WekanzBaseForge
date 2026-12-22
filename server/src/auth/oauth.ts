@@ -18,6 +18,7 @@
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { publicBaseUrl } from '../core/redirects.js';
+import { encryptionKey, decryptWithFallback } from '../platform/instanceSecret.js';
 
 // ─── Definisi provider (mutable — lihat header) ──────────────────────────────
 
@@ -307,22 +308,11 @@ export class OAuthError extends Error {
 // DB bocor pun, secret tetap terlindungi (prinsip sama seperti hashing M08,
 // tapi reversible — server perlu secret ASLI untuk token exchange).
 
-let cachedKey: Buffer | null = null;
-
-function encryptionKey(): Buffer {
-  if (cachedKey) return cachedKey;
-  const secret =
-    process.env.OAUTH_SECRET ??
-    process.env.JWT_SECRET ??
-    process.env.ADMIN_PASSWORD ??
-    'dev-only-insecure-secret-change-me';
-  cachedKey = crypto.scryptSync(secret, 'baseforge-oauth-encryption-salt', 32);
-  return cachedKey;
-}
+const KEY_SALT = 'baseforge-oauth-encryption-salt';
 
 export function encryptSecret(plaintext: string): string {
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(KEY_SALT), iv);
   const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return ['v1', iv.toString('base64'), tag.toString('base64'), enc.toString('base64')].join(':');
@@ -333,17 +323,12 @@ export function decryptSecret(payload: string): string {
   if (version !== 'v1' || !ivB64 || !tagB64 || !dataB64) {
     throw new Error('Unrecognized OAuth secret format');
   }
-  const decipher = crypto.createDecipheriv(
-    'aes-256-gcm',
-    encryptionKey(),
-    Buffer.from(ivB64, 'base64')
+  return decryptWithFallback(
+    KEY_SALT,
+    Buffer.from(ivB64, 'base64'),
+    Buffer.from(tagB64, 'base64'),
+    Buffer.from(dataB64, 'base64')
   );
-  decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-  const dec = Buffer.concat([
-    decipher.update(Buffer.from(dataB64, 'base64')),
-    decipher.final(),
-  ]);
-  return dec.toString('utf8');
 }
 
 // ─── Tabel _auth_providers (konfigurasi per project) ─────────────────────────

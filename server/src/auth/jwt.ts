@@ -16,6 +16,7 @@
 // ============================================================================
 
 import { SignJWT, jwtVerify } from 'jose';
+import { signingSecret } from '../platform/instanceSecret.js';
 
 export interface TokenPayload {
   sub: string; // subject = user id
@@ -31,15 +32,11 @@ export interface VerifyResult {
 }
 
 // ─── Secret management ───────────────────────────────────────────────────────
-// Secret dari env (produksi WAJIB set) — fallback dev secret.
+// JWT_SECRET wajib di produksi; tanpa env, secret acak per instalasi.
 // Sama seperti M09: env dibaca saat dipanggil (bukan module-level).
 
 function getSecret(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET ??
-    process.env.ADMIN_PASSWORD ?? // fallback dev (M00 compat)
-    'dev-only-insecure-secret-change-me';
-  return new TextEncoder().encode(secret);
+  return new TextEncoder().encode(signingSecret());
 }
 
 // ─── SIGN ────────────────────────────────────────────────────────────────────
