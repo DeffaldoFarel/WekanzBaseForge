@@ -192,7 +192,7 @@ test('9. Password admin di SQLite tersimpan ter-hash dengan scrypt (bukan plaint
 
   assert.ok(row, 'Row admin harus ada di _platform_admins');
   assert.notEqual(row.password_hash, 'SuperSecretAdminPassword2026', 'Password TIDAK boleh plaintext');
-  assert.ok(row.password_hash.startsWith('scrypt:16384:8:1:'), 'Harus berformat scrypt OWASP');
+  assert.ok(row.password_hash.startsWith('scrypt:16384:8:5:'), 'Harus berformat scrypt OWASP');
 });
 
 test('10. Fallback env var tetap bekerja untuk email non-DB (kompatibilitas test suite)', async () => {

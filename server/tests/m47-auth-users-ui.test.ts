@@ -83,7 +83,7 @@ before(async () => {
   // Buat auth user untuk diuji
   const db = getProjectDb(projectId);
   initAuthUsersTable(db);
-  const user = createAuthUser(db, {
+  const user = await createAuthUser(db, {
     email: 'm47-user@test.local',
     password: 'user-password-123',
     name: 'M47 Test User',

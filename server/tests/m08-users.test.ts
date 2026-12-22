@@ -36,10 +36,10 @@ function freshDb(): DatabaseSync {
 
 // ════════════════════════════════════════════════════════════════════════════
 
-test('M08-users: createAuthUser menyimpan hash, BUKAN password', () => {
+test('M08-users: createAuthUser menyimpan hash, BUKAN password', async () => {
   const db = freshDb();
 
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123', name: 'Farel' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123', name: 'Farel' });
 
   assert.ok(user.id);
   assert.equal(user.email, 'farel@x.com');
@@ -54,22 +54,22 @@ test('M08-users: createAuthUser menyimpan hash, BUKAN password', () => {
   db.close();
 });
 
-test('M08-users: email unique — duplikat DITOLAK dengan pesan ramah (D1!)', () => {
+test('M08-users: email unique — duplikat DITOLAK dengan pesan ramah (D1!)', async () => {
   const db = freshDb();
 
-  createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
 
-  assert.throws(() => {
-    createAuthUser(db, { email: 'farel@x.com', password: 'passwordLain456' });
+  await assert.rejects(async () => {
+    await createAuthUser(db, { email: 'farel@x.com', password: 'passwordLain456' });
   }, /already registered/);
 
   db.close();
 });
 
-test('M08-users: email dinormalisasi ke lowercase', () => {
+test('M08-users: email dinormalisasi ke lowercase', async () => {
   const db = freshDb();
 
-  createAuthUser(db, { email: 'Farel@X.COM', password: 'passwordRahasia123' });
+  await createAuthUser(db, { email: 'Farel@X.COM', password: 'passwordRahasia123' });
 
   // Login dengan case berbeda → tetap ditemukan
   const found = findAuthUserByEmail(db, 'farel@x.com');
@@ -78,40 +78,40 @@ test('M08-users: email dinormalisasi ke lowercase', () => {
   db.close();
 });
 
-test('M08-users: verifyAuthCredentials benar → user, salah → null', () => {
+test('M08-users: verifyAuthCredentials benar → user, salah → null', async () => {
   const db = freshDb();
 
-  createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
 
   // Kredensial benar
-  const ok = verifyAuthCredentials(db, 'farel@x.com', 'passwordRahasia123');
+  const ok = await verifyAuthCredentials(db, 'farel@x.com', 'passwordRahasia123');
   assert.ok(ok !== null, 'kredensial benar harus lolos');
   assert.equal(ok?.email, 'farel@x.com');
 
   // Password salah
-  assert.equal(verifyAuthCredentials(db, 'farel@x.com', 'passwordSalah999'), null);
+  assert.equal(await verifyAuthCredentials(db, 'farel@x.com', 'passwordSalah999'), null);
 
   // Email tidak terdaftar
-  assert.equal(verifyAuthCredentials(db, 'hantu@x.com', 'passwordRahasia123'), null);
+  assert.equal(await verifyAuthCredentials(db, 'hantu@x.com', 'passwordRahasia123'), null);
 
   db.close();
 });
 
-test('M08-users: verifikasi password lemah DITOLAK saat create', () => {
+test('M08-users: verifikasi password lemah DITOLAK saat create', async () => {
   const db = freshDb();
 
-  assert.throws(() => {
-    createAuthUser(db, { email: 'a@x.com', password: 'pendek' });
+  await assert.rejects(async () => {
+    await createAuthUser(db, { email: 'a@x.com', password: 'pendek' });
   }, /at least 8 characters/);
 
   db.close();
 });
 
-test('M08-users: listAuthUsers TIDAK membocorkan password_hash', () => {
+test('M08-users: listAuthUsers TIDAK membocorkan password_hash', async () => {
   const db = freshDb();
 
-  createAuthUser(db, { email: 'a@x.com', password: 'passwordRahasia123' });
-  createAuthUser(db, { email: 'b@x.com', password: 'passwordLain456' });
+  await createAuthUser(db, { email: 'a@x.com', password: 'passwordRahasia123' });
+  await createAuthUser(db, { email: 'b@x.com', password: 'passwordLain456' });
 
   const list = listAuthUsers(db);
   assert.equal(list.totalItems, 2);
@@ -125,28 +125,28 @@ test('M08-users: listAuthUsers TIDAK membocorkan password_hash', () => {
   db.close();
 });
 
-test('M08-users: changeAuthUserPassword — hash lama tidak valid lagi', () => {
+test('M08-users: changeAuthUserPassword — hash lama tidak valid lagi', async () => {
   const db = freshDb();
 
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordLama999' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordLama999' });
   const oldHash = (db.prepare('SELECT password_hash FROM _auth_users WHERE id = ?').get(user.id) as { password_hash: string }).password_hash;
 
-  changeAuthUserPassword(db, user.id, 'passwordBaru777');
+  await changeAuthUserPassword(db, user.id, 'passwordBaru777');
 
   const newHash = (db.prepare('SELECT password_hash FROM _auth_users WHERE id = ?').get(user.id) as { password_hash: string }).password_hash;
   assert.notEqual(newHash, oldHash, 'hash harus berubah');
 
   // Password lama tidak valid, baru valid
-  assert.equal(verifyAuthCredentials(db, 'farel@x.com', 'passwordLama999'), null);
-  assert.ok(verifyAuthCredentials(db, 'farel@x.com', 'passwordBaru777') !== null);
+  assert.equal(await verifyAuthCredentials(db, 'farel@x.com', 'passwordLama999'), null);
+  assert.ok(await verifyAuthCredentials(db, 'farel@x.com', 'passwordBaru777') !== null);
 
   db.close();
 });
 
-test('M08-users: deleteAuthUser menghapus', () => {
+test('M08-users: deleteAuthUser menghapus', async () => {
   const db = freshDb();
 
-  const user = createAuthUser(db, { email: 'hapus@x.com', password: 'passwordRahasia123' });
+  const user = await createAuthUser(db, { email: 'hapus@x.com', password: 'passwordRahasia123' });
   assert.equal(deleteAuthUser(db, user.id), true);
   assert.equal(findAuthUserByEmail(db, 'hapus@x.com'), undefined);
 

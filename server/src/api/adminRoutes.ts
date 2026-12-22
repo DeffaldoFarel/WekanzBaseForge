@@ -44,7 +44,7 @@ export function createAdminRouter(): Router {
     res.json(getAdminSetupState());
   });
 
-  router.post('/api/admin/auth/setup', (req, res) => {
+  router.post('/api/admin/auth/setup', async (req, res) => {
     const state = getAdminSetupState();
     if (!state.needsSetup) {
       res.status(403).json({
@@ -65,7 +65,7 @@ export function createAdminRouter(): Router {
     }
 
     try {
-      const result = createInitialAdmin(body.email, body.password);
+      const result = await createInitialAdmin(body.email, body.password);
       res.status(201).json(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to setup administrator';
@@ -107,7 +107,7 @@ export function createAdminRouter(): Router {
       return;
     }
 
-    const result = loginAdmin(body.email, body.password);
+    const result = await loginAdmin(body.email, body.password);
     if (!result) {
       res.status(401).json({
         error: { code: 'INVALID_CREDENTIALS', message: 'Wrong email or password' },
@@ -132,7 +132,7 @@ export function createAdminRouter(): Router {
   // Ganti password admin yang sedang login. Wajib currentPassword yang benar
   // (membuktikan pemilik akun, bukan sekadar pembawa token), dan mencabut semua
   // sesi lain — hanya token yang dipakai untuk mengganti yang tetap hidup.
-  router.post('/api/admin/auth/change-password', requireAdmin, (req, res) => {
+  router.post('/api/admin/auth/change-password', requireAdmin, async (req, res) => {
     const body = req.body as
       | { currentPassword?: string; newPassword?: string }
       | undefined;
@@ -146,7 +146,7 @@ export function createAdminRouter(): Router {
 
     try {
       const authHeader = req.headers.authorization!;
-      changeAdminPassword(
+      await changeAdminPassword(
         req.admin!.email,
         body.currentPassword,
         body.newPassword,

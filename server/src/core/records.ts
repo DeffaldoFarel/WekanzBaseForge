@@ -22,7 +22,7 @@ import { assertStorageQuota } from './storageQuota.js';
 import { cashflowRules, assertCashflowRecord, assertCashflowTargetUpdate, assertCashflowReparent, withCashflowWriteLock } from './cashflowIntegrity.js';
 import { saveFile, deleteFile, deleteRecordFiles, storedFilenames } from './storage.js';
 import { isViewCollection } from './schema.js';
-import { hashPassword, verifyPassword, validatePasswordStrength } from '../auth/password.js';
+import { hashPassword, hashPasswordSync, verifyPassword, validatePasswordStrength } from '../auth/password.js';
 import { ftsTableName, sanitizeFtsQuery, ftsFields } from './fts.js';
 import { tokenize } from './query/lexer.js';
 // M19: expand relasi — modul ini sudah lengkap sejak M12/D6 tetapi tidak
@@ -244,7 +244,7 @@ export async function createMultipartRecord(
       uploaded.push(stored);
       return stored;
     }, db);
-    return createRecord(db, meta.name, data, reqCtx, id);
+    return await createRecordAsync(db, meta.name, data, reqCtx, id);
   } catch (err) {
     try {
       await deleteRecordFiles(db, projectId, id, uploaded);
@@ -289,7 +289,7 @@ export async function updateMultipartRecord(
       uploaded.push(stored);
       return stored;
     }, db);
-    const record = updateRecord(db, meta.name, id, data, reqCtx);
+    const record = await updateRecordAsync(db, meta.name, id, data, reqCtx);
     if (!record) await cleanup(); // record hilang di tengah jalan → file tak dirujuk
     return { record, data };
   } catch (err) {
@@ -384,7 +384,7 @@ function translateConstraintError(err: unknown, meta: CollectionMeta, data: Reco
 // ─── SERIALIZE: nilai user → bentuk simpan di SQLite ────────────────────────
 // bool → 1/0, json → string JSON. Tipe lain apa adanya.
 
-function serializeValue(field: FieldDefinition, value: unknown): unknown {
+function serializeValue(field: FieldDefinition, value: unknown, hashes?: PasswordHashes): unknown {
   if (value === null || value === undefined) return null;
   switch (field.type) {
     case 'bool':
@@ -418,7 +418,7 @@ function serializeValue(field: FieldDefinition, value: unknown): unknown {
     case 'password': {
       // M16b: HASH SAAT WRITE (M08 reuse) — plain never stored
       // (string apa pun yang lolos validateValue → hash scrypt)
-      return hashPassword(value as string);
+      return passwordHashFor(hashes, field.name, value as string);
     }
     default:
       return value;
@@ -496,6 +496,112 @@ function assertRelationsResolvable(
 
 // ─── CREATE ──────────────────────────────────────────────────────────────────
 
+// ─── Hash password di luar jalur tulis sinkron ──────────────────────────────
+// Jalur tulis record sinkron (pengecekan + INSERT/UPDATE tidak boleh disela),
+// sedangkan scrypt mahal. Pemanggil HTTP/$db memakai varian *Async di bawah:
+// hash dihitung lebih dulu tanpa membekukan event loop, lalu diserahkan ke
+// fungsi sinkron.
+
+/** Hash siap pakai, di-key dengan nama field. */
+export type PasswordHashes = ReadonlyMap<string, { plain: string; hash: string }>;
+
+function passwordHashFor(hashes: PasswordHashes | undefined, key: string, plain: string): string {
+  const ready = hashes?.get(key);
+  return ready && ready.plain === plain ? ready.hash : hashPasswordSync(plain);
+}
+
+/**
+ * `allowed` = gerbang izin yang sama dengan jalur tulis; dipanggil hanya bila
+ * memang ada password, supaya pemanggil tanpa izin tidak memicu scrypt. Error
+ * yang sesungguhnya tetap dilempar oleh jalur sinkron.
+ */
+async function preparePasswordHashes(
+  db: DatabaseSync,
+  collection: string,
+  data: Record<string, unknown> | undefined,
+  allowed: (meta: CollectionMeta) => boolean
+): Promise<PasswordHashes> {
+  const hashes = new Map<string, { plain: string; hash: string }>();
+  const meta = getCollectionByName(db, collection);
+  if (!meta || !data) return hashes;
+
+  const keys = new Set(meta.fields.filter((f) => f.type === 'password').map((f) => f.name));
+  if (meta.type === 'auth') keys.add('password');
+  const pending = [...keys].filter((key) => {
+    const value = data[key];
+    return typeof value === 'string' && validatePasswordStrength(value) === null;
+  });
+  if (pending.length === 0) return hashes;
+
+  try {
+    if (!allowed(meta)) return hashes;
+  } catch {
+    return hashes;
+  }
+  for (const key of pending) {
+    const plain = data[key] as string;
+    hashes.set(key, { plain, hash: await hashPassword(plain) });
+  }
+  return hashes;
+}
+
+export function prepareCreateHashes(
+  db: DatabaseSync,
+  collection: string,
+  data: Record<string, unknown>,
+  reqCtx?: RequestContext
+): Promise<PasswordHashes> {
+  return preparePasswordHashes(db, collection, data, (meta) => {
+    assertCreateAllowed(meta, data, reqCtx);
+    return true;
+  });
+}
+
+export function prepareUpdateHashes(
+  db: DatabaseSync,
+  collection: string,
+  id: string,
+  data: Record<string, unknown>,
+  reqCtx?: RequestContext
+): Promise<PasswordHashes> {
+  return preparePasswordHashes(db, collection, data, () => checkUpdateAccess(db, collection, id, reqCtx).allowed);
+}
+
+export async function createRecordAsync(
+  db: DatabaseSync,
+  collection: string,
+  data: Record<string, unknown>,
+  reqCtx?: RequestContext,
+  preGeneratedId?: string
+): Promise<ForgeRecord> {
+  const hashes = await prepareCreateHashes(db, collection, data, reqCtx);
+  return createRecord(db, collection, data, reqCtx, preGeneratedId, hashes);
+}
+
+export async function createRecordsBatchAsync(
+  db: DatabaseSync,
+  collection: string,
+  recordsData: Record<string, unknown>[],
+  reqCtx?: RequestContext
+): Promise<ForgeRecord[]> {
+  const hashes: PasswordHashes[] = [];
+  for (const data of recordsData) {
+    hashes.push(await prepareCreateHashes(db, collection, data, reqCtx));
+  }
+  return createRecordsBatch(db, collection, recordsData, reqCtx, hashes);
+}
+
+export async function updateRecordAsync(
+  db: DatabaseSync,
+  collection: string,
+  id: string,
+  data: Record<string, unknown>,
+  reqCtx?: RequestContext
+): Promise<ForgeRecord | null> {
+  const hashes = await prepareUpdateHashes(db, collection, id, data, reqCtx);
+  return updateRecord(db, collection, id, data, reqCtx, hashes);
+}
+
 /** Treat userId as an ownership boundary only if a rule actually scopes it
  * to the authenticated principal. Explicitly public collections may use the
  * same field as ordinary data and must retain their public CRUD contract. */
@@ -537,9 +643,10 @@ export function createRecord(
   collection: string,
   data: Record<string, unknown>,
   reqCtx?: RequestContext,
-  preGeneratedId?: string
+  preGeneratedId?: string,
+  hashes?: PasswordHashes
 ): ForgeRecord {
-  return withCashflowWriteLock(db, () => createRecordInternal(db, collection, data, reqCtx, preGeneratedId));
+  return withCashflowWriteLock(db, () => createRecordInternal(db, collection, data, reqCtx, preGeneratedId, hashes));
 }
 
 function availableCustomId(db: DatabaseSync, collection: string, value: unknown): string | undefined {
@@ -599,7 +706,8 @@ function createRecordInternal(
   collection: string,
   data: Record<string, unknown>,
   reqCtx?: RequestContext,
-  preGeneratedId?: string // M14: multipart butuh id SEBELUM insert (nama file)
+  preGeneratedId?: string, // M14: multipart butuh id SEBELUM insert (nama file)
+  hashes?: PasswordHashes
 ): ForgeRecord {
   const meta = mustGetCollection(db, collection);
   const fmap = fieldMap(meta);
@@ -667,7 +775,7 @@ function createRecordInternal(
   if (isAuth && typeof data.password === 'string') {
     columns.push('"password_hash"');
     placeholders.push('?');
-    params.push(hashPassword(data.password));
+    params.push(passwordHashFor(hashes, 'password', data.password));
   }
 
   const now = new Date().toISOString();
@@ -686,7 +794,7 @@ function createRecordInternal(
     if (field.name in data) {
       columns.push(`"${field.name}"`);
       placeholders.push('?');
-      params.push(serializeValue(field, data[field.name]));
+      params.push(serializeValue(field, data[field.name], hashes));
     }
   }
 
@@ -708,13 +816,14 @@ export function createRecordsBatch(
   db: DatabaseSync,
   collection: string,
   recordsData: Record<string, unknown>[],
-  reqCtx?: RequestContext // Ops-2: diteruskan ke createRecord agar rules berlaku
+  reqCtx?: RequestContext, // Ops-2: diteruskan ke createRecord agar rules berlaku
+  hashes?: PasswordHashes[] // sejajar dengan recordsData
 ): ForgeRecord[] {
   return withCashflowWriteLock(db, () => {
     mustGetCollection(db, collection);
     const created: ForgeRecord[] = [];
-    for (const data of recordsData) {
-      created.push(createRecordInternal(db, collection, data, reqCtx));
+    for (const [index, data] of recordsData.entries()) {
+      created.push(createRecordInternal(db, collection, data, reqCtx, undefined, hashes?.[index]));
     }
     return created;
   });
@@ -811,9 +920,10 @@ export function updateRecord(
   collection: string,
   id: string,
   data: Record<string, unknown>,
-  reqCtx?: RequestContext
+  reqCtx?: RequestContext,
+  hashes?: PasswordHashes
 ): ForgeRecord | null {
-  return withCashflowWriteLock(db, () => updateRecordInternal(db, collection, id, data, reqCtx));
+  return withCashflowWriteLock(db, () => updateRecordInternal(db, collection, id, data, reqCtx, hashes));
 }
 
 function updateRecordInternal(
@@ -821,7 +931,8 @@ function updateRecordInternal(
   collection: string,
   id: string,
   data: Record<string, unknown>,
-  reqCtx?: RequestContext
+  reqCtx?: RequestContext,
+  hashes?: PasswordHashes
 ): ForgeRecord | null {
   const meta = mustGetCollection(db, collection);
   const fmap = fieldMap(meta);
@@ -889,7 +1000,7 @@ function updateRecordInternal(
       const pwdErr = validatePasswordStrength(pwd);
       if (pwdErr) throw new Error(pwdErr);
       setClauses.push('"password_hash" = ?');
-      params.push(hashPassword(pwd));
+      params.push(passwordHashFor(hashes, 'password', pwd));
     }
   }
 
@@ -906,7 +1017,7 @@ function updateRecordInternal(
     if (err) throw new Error(err);
 
     setClauses.push(`"${key}" = ?`);
-    params.push(serializeValue(field, value));
+    params.push(serializeValue(field, value, hashes));
   }
 
   // ── M14: hapus file lama yang DIGANTI (sebelum UPDATE — kalau UPDATE gagal,

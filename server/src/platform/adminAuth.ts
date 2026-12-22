@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import type { Middleware, ForgeRequest, ForgeResponse } from '../core/router.js';
 import { generateToken, generateId } from '../core/router.js';
 import { initPlatformDb } from '../core/platformDb.js';
-import { hashPassword, verifyPassword, validatePasswordStrength, TIMING_EQUALIZER_HASH } from '../auth/password.js';
+import { hashPassword, verifyPassword, validatePasswordStrength, TIMING_EQUALIZER_HASH, rehashIfOutdated } from '../auth/password.js';
 
 export interface PlatformAdminRow {
   id: string;
@@ -46,12 +46,11 @@ export function getAdminSetupState(): { needsSetup: boolean; hasAdmin: boolean }
   };
 }
 
-export function createInitialAdmin(
+export async function createInitialAdmin(
   email: string,
   password: string
-): { token: string; admin: { id: string; email: string } } {
-  const count = countPlatformAdmins();
-  if (count > 0) {
+): Promise<{ token: string; admin: { id: string; email: string } }> {
+  if (countPlatformAdmins() > 0) {
     throw new Error('Platform administrator is already configured');
   }
 
@@ -65,7 +64,12 @@ export function createInitialAdmin(
     throw new Error(policyError);
   }
 
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPassword(password);
+  // Dicek ULANG sesudah await: dua request setup bersamaan sama-sama lolos cek
+  // pertama. Dari sini sampai INSERT semuanya sinkron.
+  if (countPlatformAdmins() > 0) {
+    throw new Error('Platform administrator is already configured');
+  }
   const db = initPlatformDb();
   const id = generateId();
 
@@ -123,27 +127,43 @@ const sessions = new Map<string, { email: string; createdAt: number }>();
 // Token kedaluwarsa setelah 24 jam
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
-export function loginAdmin(
+export async function loginAdmin(
   email: string,
   password: string
-): { token: string; admin: { email: string } } | null {
+): Promise<{ token: string; admin: { email: string } } | null> {
   const trimmedEmail = email?.trim().toLowerCase();
 
   // 1. Cek akun database di _platform_admins (M39u)
   try {
     const db = initPlatformDb();
-    const row = db
+    const findRow = () => db
       .prepare('SELECT * FROM _platform_admins WHERE lower(email) = ?')
       .get(trimmedEmail) as PlatformAdminRow | undefined;
 
-    if (row) {
-      if (verifyPassword(password, row.password_hash)) {
-        const token = generateToken();
-        sessions.set(token, { email: row.email, createdAt: Date.now() });
-        return { token, admin: { email: row.email } };
+    // Password bisa diganti SELAGI scrypt menghitung → baca ulang, dan bila
+    // hash berubah ulangi sekali terhadap hash terbaru.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const row = findRow();
+      if (!row) break;
+      if (!(await verifyPassword(password, row.password_hash))) {
+        return null; // Email terdaftar di DB tapi password salah
       }
-      return null; // Email terdaftar di DB tapi password salah
+      const upgraded = await rehashIfOutdated(password, row.password_hash);
+      if (findRow()?.password_hash !== row.password_hash) continue;
+
+      if (upgraded) {
+        try {
+          db.prepare('UPDATE _platform_admins SET password_hash = ? WHERE id = ? AND password_hash = ?')
+            .run(upgraded, row.id, row.password_hash);
+        } catch {
+          // Upgrade dicoba lagi di login berikutnya
+        }
+      }
+      const token = generateToken();
+      sessions.set(token, { email: row.email, createdAt: Date.now() });
+      return { token, admin: { email: row.email } };
     }
+    if (findRow()) return null;
   } catch {
     // Abaikan jika DB belum siap
   }
@@ -151,7 +171,7 @@ export function loginAdmin(
   // 2. Fallback ke env var (hanya di environment test)
   // AUD-1-10: timing equalizer — jalur "email tidak dikenal" tetap membayar
   // biaya scrypt penuh agar timing tidak membocorkan keberadaan akun admin.
-  verifyPassword(password, TIMING_EQUALIZER_HASH);
+  await verifyPassword(password, TIMING_EQUALIZER_HASH);
   const creds = getAdminCredentials();
   if (!creds) {
     return null;
@@ -211,12 +231,12 @@ export function logoutAdmin(token: string): void {
 //   untuk mengganti yang tetap hidup, supaya user tidak ter-logout paksa dari
 //   tabnya sendiri.
 
-export function changeAdminPassword(
+export async function changeAdminPassword(
   email: string,
   currentPassword: string,
   newPassword: string,
   keepToken?: string
-): { ok: true } {
+): Promise<{ ok: true }> {
   const trimmedEmail = email?.trim().toLowerCase();
   if (!trimmedEmail) {
     throw new Error('Admin account not found');
@@ -231,7 +251,7 @@ export function changeAdminPassword(
     // Pesan generik — jangan bocorkan apakah akunnya ada.
     throw new Error('Current password is incorrect');
   }
-  if (!verifyPassword(currentPassword, row.password_hash)) {
+  if (!(await verifyPassword(currentPassword, row.password_hash))) {
     throw new Error('Current password is incorrect');
   }
 
@@ -240,10 +260,15 @@ export function changeAdminPassword(
     throw new Error(policyError);
   }
 
-  db.prepare('UPDATE _platform_admins SET password_hash = ? WHERE id = ?').run(
-    hashPassword(newPassword),
-    row.id
-  );
+  const hash = await hashPassword(newPassword);
+  // Bersyarat pada hash lama: kalau password sudah diganti/direset selama
+  // await, currentPassword tadi tidak lagi membuktikan apa-apa.
+  const result = db
+    .prepare('UPDATE _platform_admins SET password_hash = ? WHERE id = ? AND password_hash = ?')
+    .run(hash, row.id, row.password_hash);
+  if (result.changes === 0) {
+    throw new Error('Current password is incorrect');
+  }
 
   // Cabut semua sesi untuk email ini KECUALI token yang sedang dipakai.
   for (const [token, session] of sessions.entries()) {

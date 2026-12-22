@@ -379,7 +379,7 @@ async function cmdResetAdminPassword(): Promise<void> {
     process.exit(1);
   }
 
-  const r = resetAdminPassword(email, password);
+  const r = await resetAdminPassword(email, password);
   if (!r.ok) {
     console.error(r.error);
     process.exit(1);

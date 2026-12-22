@@ -35,6 +35,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
   createRecord,
+  prepareCreateHashes,
+  prepareUpdateHashes,
   getRecord,
   updateRecord,
   deleteRecord,
@@ -194,7 +196,9 @@ export async function sandboxedDbCall(
 
     case 'create': {
       if (!opts.data || typeof opts.data !== 'object') block('create requires a data object');
-      const record = createRecord(ctx.db, opts.collection, { ...opts.data });
+      const data = { ...opts.data };
+      const hashes = await prepareCreateHashes(ctx.db, opts.collection, data);
+      const record = createRecord(ctx.db, opts.collection, data, undefined, undefined, hashes);
       if (record) {
         // M13-fix: realtime broadcast di SEMUA depth (rules tetap dievaluasi
         // per subscriber saat publish — lihat realtimeHub.publish).
@@ -209,11 +213,14 @@ export async function sandboxedDbCall(
     case 'update': {
       if (typeof opts.id !== 'string' || opts.id === '') block('update requires an id');
       if (!opts.data || typeof opts.data !== 'object') block('update requires a data object');
+      const data = { ...opts.data };
+      // Hash disiapkan SEBELUM snapshot, supaya snapshot → tulis tidak disela
+      const hashes = await prepareUpdateHashes(ctx.db, opts.collection, opts.id, data);
       // Snapshot sebelum tulis — trigger/realtime butuh previous (pola M38)
       const previous = suppressTriggers
         ? null
         : (getRecord(ctx.db, opts.collection, opts.id) as unknown as Record<string, unknown> | null);
-      const record = updateRecord(ctx.db, opts.collection, opts.id, { ...opts.data });
+      const record = updateRecord(ctx.db, opts.collection, opts.id, data, undefined, hashes);
       if (record) {
         ctx.onRealtimeWrite?.('update', opts.collection, record as unknown as Record<string, unknown>);
       }

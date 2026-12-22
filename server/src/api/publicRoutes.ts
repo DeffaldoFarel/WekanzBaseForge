@@ -16,10 +16,10 @@ import { exportCollection, importCollection } from '../core/collectionJson.js';
 import {
   listRecords,
   getRecord,
-  createRecord,
+  createRecordAsync,
   createMultipartRecord,
-  createRecordsBatch,
-  updateRecord,
+  createRecordsBatchAsync,
+  updateRecordAsync,
   deleteRecord,
   ViewWriteError,
   DuplicateIdError,
@@ -366,7 +366,7 @@ export function createPublicRouter(): Router {
       const { isMultipart, rawBody } = req as MultipartRequest;
       const record = isMultipart && rawBody
         ? await createMultipartRecord(db, req.params.pid, meta, rawBody, req.headers['content-type'] ?? '', reqCtx)
-        : createRecord(db, req.params.name, (req.body ?? {}) as Record<string, unknown>, reqCtx);
+        : await createRecordAsync(db, req.params.name, (req.body ?? {}) as Record<string, unknown>, reqCtx);
       // M13: broadcast ke realtime subscribers (setelah DB sukses)
       realtimeHub.publish(db, meta, 'create', record as Record<string, unknown>, req.params.pid);
       // M15b: jalankan functions yang ter-trigger (setelah realtime)
@@ -410,7 +410,7 @@ export function createPublicRouter(): Router {
         return;
       }
 
-      const created = createRecordsBatch(db, req.params.name, body.records, reqCtx);
+      const created = await createRecordsBatchAsync(db, req.params.name, body.records, reqCtx);
 
       // Side effects SETELAH commit (pola yang sama dengan single create)
       for (const record of created) {
@@ -467,7 +467,7 @@ export function createPublicRouter(): Router {
         ));
       } else {
         body = (req.body ?? {}) as Record<string, unknown>;
-        record = updateRecord(db, req.params.name, req.params.id, body, reqCtx);
+        record = await updateRecordAsync(db, req.params.name, req.params.id, body, reqCtx);
       }
       if (!record) {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Record not found' } });

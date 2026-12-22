@@ -83,7 +83,7 @@ describe('M16b: field type geoPoint', () => {
 });
 
 describe('M16b: field type password (hash-only)', () => {
-  test('M16b: password plain → hash tersimpan, TIDAK PERNAH di response', () => {
+  test('M16b: password plain → hash tersimpan, TIDAK PERNAH di response', async () => {
     const db = freshDb();
     defineCollection(db, { name: 'secrets', fields: [{ name: 'pin', type: 'password' }] });
 
@@ -97,8 +97,8 @@ describe('M16b: field type password (hash-only)', () => {
     // Tapi di DB tersimpan sebagai hash scrypt (bisa diverifikasi)
     const raw = db.prepare('SELECT pin FROM secrets WHERE id = ?').get(rec.id) as { pin: string };
     assert.ok(raw.pin.startsWith('scrypt:'), 'tersimpan sebagai hash scrypt');
-    assert.ok(verifyPassword('rahasiaKuat123', raw.pin), 'hash cocok dengan plain');
-    assert.equal(verifyPassword('salah', raw.pin), false);
+    assert.ok(await verifyPassword('rahasiaKuat123', raw.pin), 'hash cocok dengan plain');
+    assert.equal(await verifyPassword('salah', raw.pin), false);
   });
 
   test('M16b: password terlalu pendek ditolak', () => {

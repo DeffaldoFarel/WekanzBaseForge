@@ -57,7 +57,7 @@ export function createUserAdminRouter(): Router {
   });
 
   // POST create user (dashboard mendaftarkan user baru)
-  router.post('/api/admin/projects/:pid/auth-users', requireAdmin, (req, res) => {
+  router.post('/api/admin/projects/:pid/auth-users', requireAdmin, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       initAuthUsersTable(db);
@@ -68,7 +68,7 @@ export function createUserAdminRouter(): Router {
         });
         return;
       }
-      const user = createAuthUser(db, {
+      const user = await createAuthUser(db, {
         email: body.email,
         password: body.password,
         name: body.name,
@@ -82,7 +82,7 @@ export function createUserAdminRouter(): Router {
   });
 
   // PATCH ganti password
-  router.patch('/api/admin/projects/:pid/auth-users/:uid', requireAdmin, (req, res) => {
+  router.patch('/api/admin/projects/:pid/auth-users/:uid', requireAdmin, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       const body = (req.body ?? {}) as { password?: string };
@@ -92,7 +92,7 @@ export function createUserAdminRouter(): Router {
         });
         return;
       }
-      const ok = changeAuthUserPassword(db, req.params.uid, body.password);
+      const ok = await changeAuthUserPassword(db, req.params.uid, body.password);
       if (!ok) {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
         return;

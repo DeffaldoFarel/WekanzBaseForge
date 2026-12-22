@@ -109,7 +109,7 @@ test('Ops-20: Router error boundary catches middleware errors without crashing s
   }
 });
 
-test('Ops-20: listAuthUsers handles NaN/negative pagination and escapes LIKE wildcards', () => {
+test('Ops-20: listAuthUsers handles NaN/negative pagination and escapes LIKE wildcards', async () => {
   initPlatformDb();
   const pid = 'ops20proj' + Math.random().toString(36).slice(2, 7);
   createProject(pid, 'Ops-20 Test Project', DEFAULT_SERVICES);
@@ -117,9 +117,9 @@ test('Ops-20: listAuthUsers handles NaN/negative pagination and escapes LIKE wil
   const db = getProjectDb(pid);
   initAuthUsersTable(db);
 
-  createAuthUser(db, { email: 'user_a@test.com', password: 'Password123!', name: 'Alice Walker' });
-  createAuthUser(db, { email: 'user%b@test.com', password: 'Password123!', name: 'Bob % Builder' });
-  createAuthUser(db, { email: 'userc@test.com', password: 'Password123!', name: 'Charlie Brown' });
+  await createAuthUser(db, { email: 'user_a@test.com', password: 'Password123!', name: 'Alice Walker' });
+  await createAuthUser(db, { email: 'user%b@test.com', password: 'Password123!', name: 'Bob % Builder' });
+  await createAuthUser(db, { email: 'userc@test.com', password: 'Password123!', name: 'Charlie Brown' });
 
   // 1. NaN and negative pagination clamping
   const nanResult = listAuthUsers(db, NaN, NaN);

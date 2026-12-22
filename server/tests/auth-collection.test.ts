@@ -43,7 +43,7 @@ describe('Unified Auth Collections (PocketBase Parity)', () => {
 
   let createdUserId = '';
 
-  test('createRecord hashes password and strips password_hash in response', () => {
+  test('createRecord hashes password and strips password_hash in response', async () => {
     const user = createRecord(db, 'users', {
       email: 'deffaldo@wekanz.id',
       password: 'StrongPassword123',
@@ -61,7 +61,7 @@ describe('Unified Auth Collections (PocketBase Parity)', () => {
 
     const raw = db.prepare(`SELECT * FROM "users" WHERE id = ?`).get(user.id) as Record<string, unknown>;
     assert.ok(typeof raw.password_hash === 'string');
-    assert.ok(verifyPassword('StrongPassword123', String(raw.password_hash)));
+    assert.ok(await verifyPassword('StrongPassword123', String(raw.password_hash)));
   });
 
   test('getRecord and listRecords strip password_hash', () => {
@@ -75,7 +75,7 @@ describe('Unified Auth Collections (PocketBase Parity)', () => {
     assert.equal((list.items[0] as Record<string, unknown>).password_hash, undefined);
   });
 
-  test('rebuildCollection preserves password_hash intact', () => {
+  test('rebuildCollection preserves password_hash intact', async () => {
     const updated = rebuildCollection(db, 'users', {
       expectedSchemaVersion: getSchemaVersion(db, 'users'),
       fields: [
@@ -92,7 +92,7 @@ describe('Unified Auth Collections (PocketBase Parity)', () => {
     const raw = db.prepare(`SELECT * FROM "users" WHERE id = ?`).get(createdUserId) as Record<string, unknown>;
     assert.ok(raw);
     assert.ok(typeof raw.password_hash === 'string');
-    assert.ok(verifyPassword('StrongPassword123', String(raw.password_hash)));
+    assert.ok(await verifyPassword('StrongPassword123', String(raw.password_hash)));
     assert.equal(raw.name, 'Deffaldo Farel');
   });
 });

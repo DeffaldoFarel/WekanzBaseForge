@@ -21,7 +21,7 @@ export interface ResetAdminPasswordResult {
  * Tidak membuat admin baru — hanya mengubah password yang sudah ada.
  * Recovery offline: bekerja saat server mati, tanpa butuh token.
  */
-export function resetAdminPassword(email: string, newPassword: string): ResetAdminPasswordResult {
+export async function resetAdminPassword(email: string, newPassword: string): Promise<ResetAdminPasswordResult> {
   const strengthErr = validatePasswordStrength(newPassword);
   if (strengthErr !== null) {
     return { ok: false, error: `Password lemah: ${strengthErr}` };
@@ -38,7 +38,7 @@ export function resetAdminPassword(email: string, newPassword: string): ResetAdm
     return { ok: false, error: `Admin '${email}' tidak ditemukan di _platform_admins.` };
   }
 
-  const hash = hashPassword(newPassword);
+  const hash = await hashPassword(newPassword);
   db.prepare(
     "UPDATE _platform_admins SET password_hash = ?, updated = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"
   ).run(hash, row.id);

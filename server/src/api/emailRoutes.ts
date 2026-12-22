@@ -354,7 +354,7 @@ export function createEmailRouter(): Router {
   });
 
   // POST /api/p/:pid/auth/confirm-password-reset { token, password }
-  router.post('/api/p/:pid/auth/confirm-password-reset', (req, res) => {
+  router.post('/api/p/:pid/auth/confirm-password-reset', async (req, res) => {
     const db = getAuthDb(req.params.pid);
     if (!db) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Project not found' } });
@@ -379,7 +379,7 @@ export function createEmailRouter(): Router {
 
     // Password baru (validasi kekuatan via changeAuthUserPassword — M08)
     try {
-      const ok = changeAuthUserPassword(db, consumed.userId, body.password);
+      const ok = await changeAuthUserPassword(db, consumed.userId, body.password);
       if (!ok) {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
         return;

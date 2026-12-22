@@ -197,7 +197,7 @@ export function createProjectAuthRouter(): Router {
     }
 
     try {
-      const user = createAuthUser(db, {
+      const user = await createAuthUser(db, {
         email: body.email,
         password: body.password,
         name: body.name,
@@ -257,7 +257,7 @@ export function createProjectAuthRouter(): Router {
     }
 
     // Pesan SERAGAM: email tidak terdaftar & password salah = pesan sama
-    const user = verifyAuthCredentials(db, body.email, body.password);
+    const user = await verifyAuthCredentials(db, body.email, body.password);
     if (!user) {
       res.status(401).json({
         error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },

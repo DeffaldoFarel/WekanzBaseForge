@@ -20,8 +20,8 @@ import {
 // FORMAT & SALT
 // ════════════════════════════════════════════════════════════════════════════
 
-test('M08: hash menghasilkan format scrypt lengkap', () => {
-  const hash = hashPassword('passwordRahasia123');
+test('M08: hash menghasilkan format scrypt lengkap', async () => {
+  const hash = await hashPassword('passwordRahasia123');
 
   console.log('\n   📜 Contoh hash:', hash.slice(0, 60) + '...');
 
@@ -31,7 +31,7 @@ test('M08: hash menghasilkan format scrypt lengkap', () => {
   assert.equal(parts.length, 6);
   assert.equal(parseInt(parts[1], 10), 16384); // N
   assert.equal(parseInt(parts[2], 10), 8);     // r
-  assert.equal(parseInt(parts[3], 10), 1);     // p
+  assert.equal(parseInt(parts[3], 10), 5);     // p
   // salt & hash dalam hex
   assert.match(parts[4], /^[0-9a-f]+$/);
   assert.match(parts[5], /^[0-9a-f]+$/);
@@ -40,9 +40,9 @@ test('M08: hash menghasilkan format scrypt lengkap', () => {
   assert.equal(parts[5].length, 128);
 });
 
-test('M08: password SAMA dua kali → hash BERBEDA (efek salt)', () => {
-  const hash1 = hashPassword('passwordRahasia123');
-  const hash2 = hashPassword('passwordRahasia123');
+test('M08: password SAMA dua kali → hash BERBEDA (efek salt)', async () => {
+  const hash1 = await hashPassword('passwordRahasia123');
+  const hash2 = await hashPassword('passwordRahasia123');
 
   console.log('\n   🧂 Hash 1:', hash1.slice(30, 70) + '...');
   console.log('   🧂 Hash 2:', hash2.slice(30, 70) + '...');
@@ -51,29 +51,29 @@ test('M08: password SAMA dua kali → hash BERBEDA (efek salt)', () => {
   assert.notEqual(hash1, hash2, 'salt membuat hash selalu unik');
 
   // Tapi keduanya tetap bisa diverifikasi dengan password aslinya
-  assert.equal(verifyPassword('passwordRahasia123', hash1), true);
-  assert.equal(verifyPassword('passwordRahasia123', hash2), true);
+  assert.equal(await verifyPassword('passwordRahasia123', hash1), true);
+  assert.equal(await verifyPassword('passwordRahasia123', hash2), true);
 });
 
 // ════════════════════════════════════════════════════════════════════════════
 // VERIFY
 // ════════════════════════════════════════════════════════════════════════════
 
-test('M08: verifyPassword benar → true, salah → false', () => {
-  const hash = hashPassword('passwordRahasia123');
+test('M08: verifyPassword benar → true, salah → false', async () => {
+  const hash = await hashPassword('passwordRahasia123');
 
-  assert.equal(verifyPassword('passwordRahasia123', hash), true);
-  assert.equal(verifyPassword('passwordSalah999', hash), false);
-  assert.equal(verifyPassword('', hash), false);
-  assert.equal(verifyPassword('passwordRahasia1234', hash), false); // mirip tapi salah
+  assert.equal(await verifyPassword('passwordRahasia123', hash), true);
+  assert.equal(await verifyPassword('passwordSalah999', hash), false);
+  assert.equal(await verifyPassword('', hash), false);
+  assert.equal(await verifyPassword('passwordRahasia1234', hash), false); // mirip tapi salah
 });
 
-test('M08: hash korup/format aneh → false (bukan crash)', () => {
+test('M08: hash korup/format aneh → false (bukan crash)', async () => {
   // Hash rusak tidak boleh melempar error — itu hanya "password salah"
-  assert.equal(verifyPassword('apapun', 'bukan-hash'), false);
-  assert.equal(verifyPassword('apapun', 'md5:abc:def'), false);
-  assert.equal(verifyPassword('apapun', 'scrypt:abc:def:ghi:jkl:mno'), false);
-  assert.equal(verifyPassword('apapun', ''), false);
+  assert.equal(await verifyPassword('apapun', 'bukan-hash'), false);
+  assert.equal(await verifyPassword('apapun', 'md5:abc:def'), false);
+  assert.equal(await verifyPassword('apapun', 'scrypt:abc:def:ghi:jkl:mno'), false);
+  assert.equal(await verifyPassword('apapun', ''), false);
   console.log('\n   🛡️  Hash korup → false (gagal aman, tidak crash)');
 });
 
@@ -81,13 +81,13 @@ test('M08: hash korup/format aneh → false (bukan crash)', () => {
 // KECEPATAN — lambat itu FITUR
 // ════════════════════════════════════════════════════════════════════════════
 
-test('M08: BENCHMARK — hash butuh waktu ~50-500ms (lambat itu fitur)', () => {
+test('M08: BENCHMARK — hash butuh waktu ~50-500ms (lambat itu fitur)', async () => {
   const t0 = performance.now();
-  hashPassword('passwordRahasia123');
+  await hashPassword('passwordRahasia123');
   const hashTime = performance.now() - t0;
 
   const t1 = performance.now();
-  verifyPassword('passwordRahasia123', hashPassword('passwordRahasia123'));
+  await verifyPassword('passwordRahasia123', await hashPassword('passwordRahasia123'));
   const verifyTime = performance.now() - t1;
 
   console.log('\n   ⏱️  Waktu hash   :', hashTime.toFixed(0) + 'ms');

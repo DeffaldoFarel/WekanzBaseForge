@@ -129,7 +129,7 @@ test('M09: token salah format / signature palsu → ditolak', async () => {
 
 test('M09: issueTokens menghasilkan access + refresh', async () => {
   const db = freshDb();
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
 
   const tokens = await issueTokens(db, user);
 
@@ -147,7 +147,7 @@ test('M09: issueTokens menghasilkan access + refresh', async () => {
 
 test('M09: refresh token tersimpan HASHED di DB (bukan plaintext)', async () => {
   const db = freshDb();
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
 
   const tokens = await issueTokens(db, user);
 
@@ -164,7 +164,7 @@ test('M09: refresh token tersimpan HASHED di DB (bukan plaintext)', async () => 
 
 test('M09: refreshAccessToken memberi access baru TANPA login ulang', async () => {
   const db = freshDb();
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
 
   const first = await issueTokens(db, user);
 
@@ -193,7 +193,7 @@ test('M09: refreshAccessToken memberi access baru TANPA login ulang', async () =
 
 test('M09: refresh token SALAH → null', async () => {
   const db = freshDb();
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
   await issueTokens(db, user);
 
   assert.equal(await refreshAccessToken(db, 'token-hantu-yang-tidak-ada'), null);
@@ -206,7 +206,7 @@ test('M09: refresh token SALAH → null', async () => {
 
 test('M09: REVOKE — logout membuat refresh token tidak bisa dipakai', async () => {
   const db = freshDb();
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
 
   const tokens = await issueTokens(db, user);
 
@@ -222,7 +222,7 @@ test('M09: REVOKE — logout membuat refresh token tidak bisa dipakai', async ()
 
 test('M09: revokeAllUserTokens — logout dari semua device', async () => {
   const db = freshDb();
-  const user = createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
+  const user = await createAuthUser(db, { email: 'farel@x.com', password: 'passwordRahasia123' });
 
   // Login dari 3 "device"
   const t1 = await issueTokens(db, user);
@@ -250,7 +250,7 @@ test('M09: TOKEN PERSISTEN — selamat dari restart server', async () => {
     db.exec('PRAGMA journal_mode = WAL');
     initAuthUsersTable(db);
     initAuthTokensTable(db);
-    const user = createAuthUser(db, { email: 'p@x.com', password: 'passwordRahasia123' });
+    const user = await createAuthUser(db, { email: 'p@x.com', password: 'passwordRahasia123' });
     const issued = await issueTokens(db, user);
     refreshToken = issued.refreshToken;
     db.close(); // simulasi restart

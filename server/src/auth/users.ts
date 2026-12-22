@@ -14,7 +14,7 @@
 
 import { DatabaseSync } from 'node:sqlite';
 import { generateId } from '../core/router.js';
-import { hashPassword, verifyPassword, validatePasswordStrength, TIMING_EQUALIZER_HASH } from './password.js';
+import { hashPassword, verifyPassword, validatePasswordStrength, TIMING_EQUALIZER_HASH, rehashIfOutdated } from './password.js';
 import {
   listAuthFields,
   extractProfile,
@@ -165,10 +165,10 @@ function rowToUser(db: DatabaseSync, row: AuthUserRow): AuthUser {
 
 // ─── CREATE ──────────────────────────────────────────────────────────────────
 
-export function createAuthUser(
+export async function createAuthUser(
   db: DatabaseSync,
   data: { email: string; password: string; name?: string; profile?: ProfileValues }
-): AuthUser {
+): Promise<AuthUser> {
   // Validasi email format
   if (typeof data.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
     throw new Error('Invalid email address');
@@ -181,7 +181,7 @@ export function createAuthUser(
   }
 
   const id = generateId();
-  const passwordHash = hashPassword(data.password);
+  const passwordHash = await hashPassword(data.password);
 
   // Ops-16: custom profile field ikut di-INSERT pada statement yang SAMA.
   // Dua statement terpisah berarti user bisa tercipta tanpa profilnya bila
@@ -281,30 +281,48 @@ export function getAuthUserRowByEmail(db: DatabaseSync, email: string): AuthUser
  * M10: user OAuth punya password_hash NULL → selalu gagal login password
  * (harus login via provider identity-nya).
  */
-export function verifyAuthCredentials(
+export async function verifyAuthCredentials(
   db: DatabaseSync,
   email: string,
   password: string
-): AuthUser | null {
-  const row = getAuthUserRowByEmail(db, email);
-  if (!row) {
-    // AUD-1-10: timing equalizer — email tak dikenal tetap membayar biaya
-    // scrypt penuh; timing respons tidak membedakan "email ada" vs "password salah".
-    verifyPassword(password, TIMING_EQUALIZER_HASH);
-    return null;
+): Promise<AuthUser | null> {
+  // Verifikasi bersifat async: password bisa diganti/direset SELAGI scrypt
+  // menghitung. Hash dibaca ulang sesudahnya; bila berubah, verifikasi diulang
+  // sekali terhadap hash terbaru.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const row = getAuthUserRowByEmail(db, email);
+    if (!row) {
+      // AUD-1-10: timing equalizer — email tak dikenal tetap membayar biaya
+      // scrypt penuh; timing respons tidak membedakan "email ada" vs "password salah".
+      await verifyPassword(password, TIMING_EQUALIZER_HASH);
+      return null;
+    }
+    if (!row.password_hash) {
+      await verifyPassword(password, TIMING_EQUALIZER_HASH); // AUD-1-10: biaya setara
+      return null; // user OAuth-only — tidak punya password
+    }
+    if (!(await verifyPassword(password, row.password_hash))) {
+      return null;
+    }
+    const upgraded = await rehashIfOutdated(password, row.password_hash);
+
+    const fresh = getAuthUserRowByEmail(db, email);
+    if (!fresh || fresh.id !== row.id || fresh.password_hash !== row.password_hash) {
+      continue;
+    }
+    if (upgraded) {
+      // Password-nya sama, hanya parameter hash yang naik → `updated` dan sesi
+      // tidak disentuh.
+      db.prepare('UPDATE _auth_users SET password_hash = ? WHERE id = ? AND password_hash = ?')
+        .run(upgraded, row.id, row.password_hash);
+    }
+    // Ops-15: kredensial BENAR tapi akun dinonaktifkan admin. Dikembalikan sebagai
+    // user dengan disabled=true (bukan null) supaya route bisa menjawab 403
+    // USER_DISABLED alih-alih 401 "kredensial salah" yang menyesatkan.
+    // Gerbang sesungguhnya ada di issueTokens(); ini lapis kedua + pesan yang jujur.
+    return rowToUser(db, fresh);
   }
-  if (!row.password_hash) {
-    verifyPassword(password, TIMING_EQUALIZER_HASH); // AUD-1-10: biaya setara
-    return null; // user OAuth-only — tidak punya password
-  }
-  if (!verifyPassword(password, row.password_hash)) {
-    return null;
-  }
-  // Ops-15: kredensial BENAR tapi akun dinonaktifkan admin. Dikembalikan sebagai
-  // user dengan disabled=true (bukan null) supaya route bisa menjawab 403
-  // USER_DISABLED alih-alih 401 "kredensial salah" yang menyesatkan.
-  // Gerbang sesungguhnya ada di issueTokens(); ini lapis kedua + pesan yang jujur.
-  return rowToUser(db, row);
+  return null;
 }
 
 // ─── LIST (untuk dashboard — tanpa hash!) ────────────────────────────────────
@@ -374,17 +392,17 @@ export function setAuthUserDisabled(db: DatabaseSync, id: string, disabled: bool
 
 // ─── UPDATE PASSWORD ─────────────────────────────────────────────────────────
 
-export function changeAuthUserPassword(
+export async function changeAuthUserPassword(
   db: DatabaseSync,
   id: string,
   newPassword: string
-): boolean {
+): Promise<boolean> {
   const policyError = validatePasswordStrength(newPassword);
   if (policyError) {
     throw new Error(policyError);
   }
 
-  const hash = hashPassword(newPassword);
+  const hash = await hashPassword(newPassword);
   const result = db
     .prepare(
       `UPDATE _auth_users SET password_hash = ?,

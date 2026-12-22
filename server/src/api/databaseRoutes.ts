@@ -28,10 +28,10 @@ import {
 // M19: agregasi — modul core D7 yang sebelumnya tidak punya pintu REST.
 import { aggregate, AggregateFunction } from '../core/aggregates.js';
 import {
-  createRecord,
-  createRecordsBatch,
+  createRecordAsync,
+  createRecordsBatchAsync,
   getRecord,
-  updateRecord,
+  updateRecordAsync,
   deleteRecord,
   cleanupAllRecordFiles,
   listRecords,
@@ -323,11 +323,11 @@ export function createDatabaseRouter(): Router {
   });
 
   // POST /api/admin/projects/:pid/collections/:name/records — buat record
-  router.post('/api/admin/projects/:pid/collections/:name/records', requireAdmin, (req, res) => {
+  router.post('/api/admin/projects/:pid/collections/:name/records', requireAdmin, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const record = createRecord(db, req.params.name, body);
+      const record = await createRecordAsync(db, req.params.name, body);
       // AUD-0-03: fan-out lengkap untuk admin writes — invariant DB → realtime
       // → webhook → trigger. Sebelumnya realtime publish hilang di jalur admin,
       // jadi edit dari Database Studio tidak pernah sampai ke subscriber SSE.
@@ -350,12 +350,12 @@ export function createDatabaseRouter(): Router {
   });
 
   // PATCH /api/admin/projects/:pid/collections/:name/records/:id — update record
-  router.patch('/api/admin/projects/:pid/collections/:name/records/:id', requireAdmin, (req, res) => {
+  router.patch('/api/admin/projects/:pid/collections/:name/records/:id', requireAdmin, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       const body = (req.body ?? {}) as Record<string, unknown>;
       const oldRecord = snapshotRecord(db, req.params.name, req.params.id);
-      const record = updateRecord(db, req.params.name, req.params.id, body);
+      const record = await updateRecordAsync(db, req.params.name, req.params.id, body);
       if (!record) {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Record not found' } });
         return;
@@ -547,7 +547,7 @@ export function createDatabaseRouter(): Router {
 
   // POST /api/admin/projects/:pid/collections/:name/records/batch
   //   body: { records: [...] } → insert semua dalam 1 transaksi (atomik)
-  router.post('/api/admin/projects/:pid/collections/:name/records/batch', requireAdmin, (req, res) => {
+  router.post('/api/admin/projects/:pid/collections/:name/records/batch', requireAdmin, async (req, res) => {
     try {
       const db = getProjectDb(req.params.pid);
       const body = req.body as { records?: Record<string, unknown>[] } | undefined;
@@ -559,7 +559,7 @@ export function createDatabaseRouter(): Router {
         return;
       }
 
-      const created = createRecordsBatch(db, req.params.name, body.records);
+      const created = await createRecordsBatchAsync(db, req.params.name, body.records);
       // AUD-0-03: batch admin selaras dengan batch publik (Ops-2) — fan-out
       // lengkap per record SETELAH commit: realtime → webhook → trigger.
       const batchMeta = getCollectionByName(db, req.params.name);

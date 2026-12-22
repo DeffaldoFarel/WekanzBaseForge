@@ -25,13 +25,13 @@ const ADMIN_EMAIL = 'ops5-admin@test.local';
 const OLD_PASSWORD = 'old-password-123';
 const NEW_PASSWORD = 'new-password-456';
 
-before(() => {
+before(async () => {
   fs.rmSync(TEST_DATA_DIR, { recursive: true, force: true });
   process.env.DATA_DIR = TEST_DATA_DIR;
   initPlatformDb();
   const db = getPlatformDb();
   db.prepare('DELETE FROM _platform_admins WHERE lower(email) = ?').run(ADMIN_EMAIL.toLowerCase());
-  createInitialAdmin(ADMIN_EMAIL, OLD_PASSWORD);
+  await createInitialAdmin(ADMIN_EMAIL, OLD_PASSWORD);
 });
 
 after(() => {
@@ -47,43 +47,43 @@ after(() => {
 });
 
 describe('Ops-5: reset password admin platform', () => {
-  test('login dengan password lama berhasil sebelum reset', () => {
-    const result = loginAdmin(ADMIN_EMAIL, OLD_PASSWORD);
+  test('login dengan password lama berhasil sebelum reset', async () => {
+    const result = await loginAdmin(ADMIN_EMAIL, OLD_PASSWORD);
     assert.ok(result, 'login lama harus berhasil');
     assert.equal(result.admin.email, ADMIN_EMAIL);
   });
 
-  test('reset password → login lama GAGAL, login baru BERHASIL', () => {
-    const r = resetAdminPassword(ADMIN_EMAIL, NEW_PASSWORD);
+  test('reset password → login lama GAGAL, login baru BERHASIL', async () => {
+    const r = await resetAdminPassword(ADMIN_EMAIL, NEW_PASSWORD);
     assert.ok(r.ok, `reset harus berhasil: ${r.error ?? ''}`);
 
-    const oldLogin = loginAdmin(ADMIN_EMAIL, OLD_PASSWORD);
+    const oldLogin = await loginAdmin(ADMIN_EMAIL, OLD_PASSWORD);
     assert.equal(oldLogin, null, 'password lama harus ditolak setelah reset');
 
-    const newLogin = loginAdmin(ADMIN_EMAIL, NEW_PASSWORD);
+    const newLogin = await loginAdmin(ADMIN_EMAIL, NEW_PASSWORD);
     assert.ok(newLogin, 'password baru harus diterima');
     assert.equal(newLogin.admin.email, ADMIN_EMAIL);
   });
 
-  test('email yang tidak terdaftar → error jelas', () => {
-    const r = resetAdminPassword('ghost@nowhere.local', 'some-password-123');
+  test('email yang tidak terdaftar → error jelas', async () => {
+    const r = await resetAdminPassword('ghost@nowhere.local', 'some-password-123');
     assert.equal(r.ok, false);
     assert.match(r.error ?? '', /tidak ditemukan/);
   });
 
-  test('password lemah → error jelas', () => {
-    const r = resetAdminPassword(ADMIN_EMAIL, 'short');
+  test('password lemah → error jelas', async () => {
+    const r = await resetAdminPassword(ADMIN_EMAIL, 'short');
     assert.equal(r.ok, false);
     assert.match(r.error ?? '', /lemah|at least 8/);
   });
 
-  test('password_hash di DB benar-benar berubah setelah reset', () => {
+  test('password_hash di DB benar-benar berubah setelah reset', async () => {
     const db = getPlatformDb();
     const before = db
       .prepare('SELECT password_hash FROM _platform_admins WHERE lower(email) = ?')
       .get(ADMIN_EMAIL.toLowerCase()) as { password_hash: string };
 
-    const r = resetAdminPassword(ADMIN_EMAIL, 'another-password-789');
+    const r = await resetAdminPassword(ADMIN_EMAIL, 'another-password-789');
     assert.ok(r.ok);
 
     const after = db
