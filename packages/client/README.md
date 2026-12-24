@@ -108,6 +108,38 @@ await bf.auth.logout();               // revoke the session on the server and cl
 Auth stores: `LocalStorageAuthStore` (browser, default) and
 `MemoryAuthStore` (SSR/Node). Choose one with `new BaseForge({ authStore })`.
 
+The session is cleared only when the server **rejects** the refresh token. If the
+refresh fails because the device is offline, the server is down, or the request is
+rate limited, the session is kept and the original error is thrown (`status` 0,
+429 or 5xx), so the app can retry later.
+
+With `LocalStorageAuthStore`, tabs share one session: signing in or out in one tab
+applies to the others (listen with `authStore.onChange`), and only one tab
+refreshes at a time (Web Locks, available on HTTPS and localhost).
+
+Links in emails can return to your app. The server accepts its own origin and
+those in `AUTH_REDIRECT_ORIGINS`:
+
+```typescript
+const back = { redirectTo: location.origin };
+await bf.auth.register(email, password, name, undefined, back);
+await bf.auth.requestVerification(email, back);
+await bf.auth.requestPasswordReset(email, back);
+```
+
+## Batch (several changes, one transaction)
+
+```typescript
+await bf.batch([
+  { action: 'create', collection: 'folders', id: folderId, data: { userId, title: 'Plans' } },
+  { action: 'update', collection: 'notes', id: noteId, data: { folder: folderId } },
+  { action: 'delete', collection: 'notes', id: oldId },
+]);
+```
+
+Either everything is saved or nothing is. Collection rules apply to each
+operation. At most 200 per call. Requires a server with `POST /api/p/:pid/batch`.
+
 ### Security: token storage (read before going to production)
 
 In the browser, the default `LocalStorageAuthStore` **persists the `refreshToken` to

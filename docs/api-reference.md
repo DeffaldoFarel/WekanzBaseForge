@@ -53,6 +53,7 @@ BaseForge uses JWT access tokens (HS256, valid for 15 minutes) and refresh token
 ### Register
 
 `POST /api/p/:pid/auth/register` creates a new account and issues tokens immediately.
+The optional `redirectTo` is added to the automatic verification email, so its link returns to your app.
 
 ```json
 {
@@ -268,6 +269,7 @@ Without SMTP (Admin API `/api/admin/settings/mail` or the `SMTP_HOST` variable),
 **Request a verification email:** `POST /api/p/:pid/auth/request-verification`
 
 * Body `{ "email": "user@example.com" }`, or an empty body with a Bearer token for the signed-in user.
+* Optional `redirectTo`: after the link is clicked, the server redirects there with `?verified=true`. Only the server's own origin and those in `AUTH_REDIRECT_ORIGINS` are accepted; others are ignored. The same applies to password reset.
 * Always returns `200` so it does not reveal whether an account exists. Rate limit: 5 per 15 minutes per IP.
 * The email link, `GET /api/p/:pid/auth/verify-email?token=...`, shows a success page. The SDK uses `POST /api/p/:pid/auth/verify-email` with `{ "token": "..." }`.
 
@@ -408,6 +410,27 @@ If-Match: "2026-09-12T17:09:02.306Z"
 `DELETE /api/p/:pid/collections/:collection/records/:id`
 
 `200 OK` response: `{ "success": true }`. Failing `deleteRule` returns `403 FORBIDDEN`.
+
+### Batch across collections
+
+`POST /api/p/:pid/batch`
+
+```json
+{
+  "requests": [
+    { "action": "create", "collection": "folders", "id": "plans", "data": { "userId": "...", "title": "Plans" } },
+    { "action": "update", "collection": "notes", "id": "n1", "data": { "folder": "plans" }, "expectedUpdated": "2026-09-12T17:09:02.306Z" },
+    { "action": "delete", "collection": "notes", "id": "n2" }
+  ]
+}
+```
+
+* All requests run **in one transaction**, in order. If one fails, nothing is saved; the error message starts with `requests[<index>]:` and the status is the same as for the single request (`403`, `404`, `409`, `412`, ...).
+* A later request can use a record created earlier in the batch (for example as a relation).
+* Rules apply to each request. Deleting a record already removed earlier in the same batch (for example by a cascade) succeeds.
+* At most 200 requests. JSON only; upload files separately.
+* `200 OK` response: `{ "results": [ { "record": { ... } }, { "record": { ... } }, { "success": true } ] }`.
+* Realtime events, webhooks and triggers run after the transaction is committed.
 
 ### Aggregates
 

@@ -267,3 +267,28 @@ test('AUD-1-04 regression: OAuth redirect_to same-origin tetap 302 dengan token 
   assert.ok(cb.location!.includes('#access_token='));
   assert.ok(!cb.location!.includes('?access_token='));
 });
+
+test('register: redirectTo ikut ke link verifikasi otomatis, origin asing diabaikan', async () => {
+  const cases = [
+    { email: 'auto-own@redir.test', redirectTo: `${baseURL}/verified-page`, kept: true },
+    { email: 'auto-evil@redir.test', redirectTo: 'https://evil.example/cb', kept: false },
+  ];
+  for (const { email, redirectTo, kept } of cases) {
+    const res = await http('POST', `/api/p/${pid}/auth/register`,
+      { email, password: 'auto-pass-123', redirectTo });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    // Email otomatis dikirim setelah respons
+    let link: string | null = null;
+    for (let i = 0; i < 50 && !link; i++) {
+      link = await outboxLink(email, 'verify-email');
+      if (!link) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(link, 'email verifikasi otomatis harus ada');
+    assert.equal(link.includes('redirect_to='), kept, link);
+    if (kept) {
+      const click = await http('GET', link.replace(baseURL, ''));
+      assert.equal(click.status, 302);
+      assert.equal(click.location, `${redirectTo}?verified=true`);
+    }
+  }
+});

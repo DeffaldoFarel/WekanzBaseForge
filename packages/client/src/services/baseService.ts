@@ -16,7 +16,9 @@ export abstract class BaseService {
    *   2. Kalau ada refreshToken → satu refresh POST untuk sesi ini
    *   3. Token baru tersimpan di authStore
    *   4. Retry original request dengan token baru
-   *   5. Kalau refresh gagal → clear authStore → throw SESSION_EXPIRED
+   *   5. Kalau server MENOLAK refresh → clear authStore → throw SESSION_EXPIRED
+   *   6. Kalau refresh gagal karena jaringan/429/5xx → sesi dibiarkan utuh dan
+   *      error aslinya diteruskan, supaya bisa dicoba lagi
    *
    * Kalau request INI adalah refresh endpoint → jangan auto-refresh
    * (mencegah infinite loop).
@@ -31,7 +33,9 @@ export abstract class BaseService {
     try {
       const res = await this.client.auth.refresh();
       return isCurrentConnection() && !!res?.accessToken && authStore.token === res.accessToken;
-    } catch {
+    } catch (err) {
+      const rejected = err instanceof ClientResponseError && [400, 401, 403].includes(err.status);
+      if (!rejected) throw err;
       if (isCurrentConnection() && authStore.refreshToken === refreshToken) {
         authStore.clear();
       }

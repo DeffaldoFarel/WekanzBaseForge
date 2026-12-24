@@ -106,6 +106,31 @@ export interface GetOneOptions {
   headers?: Record<string, string>;
 }
 
+export interface EmailLinkOptions {
+  /**
+   * Halaman aplikasi yang dibuka setelah link di email diklik. Server hanya
+   * menerima origin-nya sendiri atau yang ada di `AUTH_REDIRECT_ORIGINS`;
+   * selain itu diabaikan dan halaman bawaan server yang tampil.
+   */
+  redirectTo?: string;
+}
+
+/** Satu operasi dalam `bf.batch()`. */
+export type BatchRequest =
+  | { action: 'create'; collection: string; id?: string; data: Record<string, unknown> }
+  | {
+      action: 'update';
+      collection: string;
+      id: string;
+      data: Record<string, unknown>;
+      /** Sama seperti `UpdateOptions.expectedUpdated`. */
+      expectedUpdated?: string;
+    }
+  | { action: 'delete'; collection: string; id: string };
+
+/** Hasil per operasi, urutannya sama dengan permintaan. */
+export type BatchResult = { record: RecordModel } | { success: true };
+
 export interface UpdateOptions {
   /**
    * Ops-21: nilai `updated` dari record yang terakhir dibaca. Bila record sudah
@@ -159,4 +184,8 @@ export interface AuthStore {
   save(token: string, refreshToken: string, user: AuthUser | null): void;
   clear(): void;
   onChange(callback: (token: string, user: AuthUser | null) => void): () => void;
+  /** Opsional: baca ulang sesi dari penyimpanan bersama (mis. diubah tab lain). */
+  sync?(): void;
+  /** Opsional: jalankan `work` tanpa tab lain yang me-refresh sesi bersamaan. */
+  lock?<T>(work: () => Promise<T>): Promise<T>;
 }

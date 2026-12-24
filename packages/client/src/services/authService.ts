@@ -4,11 +4,22 @@ import type {
   AuthResponse,
   AuthStore,
   AuthUser,
+  EmailLinkOptions,
   MfaRequired,
   OAuthCallbackResult,
   OAuthProvider,
   UpdateProfilePayload,
 } from '../types.js';
+
+/** Sisa umur JWT dalam detik; 0 bila tidak terbaca. */
+function secondsLeft(token: string): number {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return Math.max(0, Math.floor(JSON.parse(atob(payload)).exp - Date.now() / 1000)) || 0;
+  } catch {
+    return 0;
+  }
+}
 
 export class AuthService extends BaseService {
   // Refresh tokens rotate. Coordinate requests for the same session, including
@@ -43,7 +54,9 @@ export class AuthService extends BaseService {
      * register (400) bila kosong. Parameter opsional, jadi pemanggil lama
      * tidak perlu diubah.
      */
-    profile?: Record<string, unknown>
+    profile?: Record<string, unknown>,
+    /** Halaman aplikasi yang dibuka setelah link verifikasi di email diklik. */
+    options?: EmailLinkOptions
   ): Promise<AuthResponse> {
     const res = await this.request<AuthResponse>(
       `api/p/${this.client.projectId}/auth/register`,
@@ -51,7 +64,11 @@ export class AuthService extends BaseService {
         method: 'POST',
         // `profile` dihilangkan bila undefined agar body tetap identik
         // dengan sebelum Ops-16 untuk pemanggil lama.
-        body: { email, password, name, ...(profile !== undefined ? { profile } : {}) },
+        body: {
+          email, password, name,
+          ...(profile !== undefined ? { profile } : {}),
+          ...(options?.redirectTo ? { redirectTo: options.redirectTo } : {}),
+        },
         allowAutoRefresh: false, // Ops-17: endpoint anonim
       }
     );
@@ -106,17 +123,42 @@ export class AuthService extends BaseService {
     const current = pending.get(scope);
     if (current) return current;
 
-    const refresh = (async () => {
-      const res = await this.request<AuthResponse>(`api/p/${projectId}/auth/refresh`, {
-        method: 'POST', body: { refreshToken }, allowAutoRefresh: false,
-      });
-      if (this.client.authStore !== authStore || this.client.baseUrl !== baseUrl ||
-          this.client.projectId !== projectId || authStore.refreshToken !== refreshToken) {
-        throw new ClientResponseError(401, 'Session changed during token refresh.', null, 'SESSION_EXPIRED');
+    const userId = authStore.user?.id;
+    const sameConnection = () => this.client.authStore === authStore &&
+      this.client.baseUrl === baseUrl && this.client.projectId === projectId;
+    const changed = () =>
+      new ClientResponseError(401, 'Session changed during token refresh.', null, 'SESSION_EXPIRED');
+    // Refresh token hanya sekali pakai. Bila tab lain sudah memutarnya untuk
+    // user yang sama, hasilnya dipakai — mengirim token lama pasti ditolak.
+    const rotatedElsewhere = (): AuthResponse | null => {
+      authStore.sync?.();
+      const { token, refreshToken: latest, user } = authStore;
+      if (!sameConnection() || !latest || latest === refreshToken || !userId || user?.id !== userId) {
+        return null;
       }
+      return { user, accessToken: token, refreshToken: latest, expiresIn: secondsLeft(token) };
+    };
+
+    const rotate = async (): Promise<AuthResponse> => {
+      const done = rotatedElsewhere();
+      if (done) return done;
+      if (authStore.refreshToken !== refreshToken) throw changed();
+      let res: AuthResponse;
+      try {
+        res = await this.request<AuthResponse>(`api/p/${projectId}/auth/refresh`, {
+          method: 'POST', body: { refreshToken }, allowAutoRefresh: false,
+        });
+      } catch (err) {
+        // Tanpa Web Locks dua tab bisa mengirim token yang sama bersamaan.
+        const other = rotatedElsewhere();
+        if (other) return other;
+        throw err;
+      }
+      if (!sameConnection() || authStore.refreshToken !== refreshToken) throw changed();
       authStore.save(res.accessToken, res.refreshToken, res.user ?? authStore.user);
       return res;
-    })();
+    };
+    const refresh = authStore.lock ? authStore.lock(rotate) : rotate();
 
     pending.set(scope, refresh);
     try {
@@ -280,10 +322,10 @@ export class AuthService extends BaseService {
    * Minta email verifikasi dikirim (bisa dengan email, atau user login saat ini).
    * Respons selalu sukses (anti user-enumeration).
    */
-  async requestVerification(email?: string): Promise<{ message: string }> {
+  async requestVerification(email?: string, options?: EmailLinkOptions): Promise<{ message: string }> {
     return this.request<{ message: string }>(
       `api/p/${this.client.projectId}/auth/request-verification`,
-      { method: 'POST', body: { email }, allowAutoRefresh: false }
+      { method: 'POST', body: { email, redirectTo: options?.redirectTo }, allowAutoRefresh: false }
     );
   }
 
@@ -299,10 +341,10 @@ export class AuthService extends BaseService {
    * Minta email reset password dikirim.
    * Respons selalu sukses (anti user-enumeration).
    */
-  async requestPasswordReset(email: string): Promise<{ message: string }> {
+  async requestPasswordReset(email: string, options?: EmailLinkOptions): Promise<{ message: string }> {
     return this.request<{ message: string }>(
       `api/p/${this.client.projectId}/auth/request-password-reset`,
-      { method: 'POST', body: { email }, allowAutoRefresh: false }
+      { method: 'POST', body: { email, redirectTo: options?.redirectTo }, allowAutoRefresh: false }
     );
   }
 

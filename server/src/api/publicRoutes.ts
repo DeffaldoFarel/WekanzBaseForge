@@ -30,6 +30,7 @@ import {
   checkUpdateAccess, // AUD-4-01: pre-flight gate PATCH multipart
 } from '../core/records.js';
 import { VersionConflictError, parseIfMatch, assertRecordVersion } from '../core/records.js'; // Ops-21
+import { parseBatch, runBatch, type BatchChange } from '../core/batch.js'; // Ops-23
 import { StorageQuotaExceededError } from '../core/storageQuota.js'; // AUD-4-04
 import { RequestContext } from '../core/query/sqlBuilder.js';
 import { ForbiddenError } from '../core/rules.js';
@@ -574,6 +575,19 @@ export function createPublicRouter(): Router {
     }
   });
 
+  // Ops-23: batch lintas koleksi (create/update/delete) dalam satu transaksi.
+  router.post('/api/p/:pid/batch', async (req, res) => {
+    try {
+      const db = getProjectDb(req.params.pid);
+      const reqCtx = await resolveEndUserCtx(req, db, { pid: req.params.pid, write: true });
+      const { results, changes } = await runBatch(db, parseBatch(req.body), reqCtx);
+      await afterBatch(db, req.params.pid, changes);
+      res.json({ results });
+    } catch (err) {
+      handleErrorPublic(res, err);
+    }
+  });
+
   // ═══════════════════════════════════════════════════════════════════════
   // AUTH COLLECTION AUTHENTICATION — DIHAPUS (Tahap 4, 2026-09-19)
   //
@@ -588,6 +602,35 @@ export function createPublicRouter(): Router {
 
     return router;
   }
+
+// ─── Ops-23: efek samping batch, dijalankan setelah commit ───────────────────
+
+async function afterBatch(db: DatabaseSync, projectId: string, changes: BatchChange[]): Promise<void> {
+  // File yang diganti dibandingkan antara isi SEBELUM batch dan isi terakhir,
+  // supaya dua update pada record yang sama tidak menghapus file yang masih dipakai.
+  const replaced = new Map<string, { collection: string; before: Record<string, unknown>; after: Record<string, unknown> }>();
+
+  for (const { action, collection, record, previous } of changes) {
+    const meta = getCollectionByName(db, collection);
+    if (meta) realtimeHub.publish(db, meta, action, record, projectId);
+    fireWebhooks(db, { projectId, action, collection, record, ...(previous ? { previous } : {}) });
+    fireTriggersSafe(db, collection, action, record, previous, 0, projectId);
+
+    if (action === 'update' && previous) {
+      const key = `${collection}:${record.id}`;
+      replaced.set(key, { collection, before: replaced.get(key)?.before ?? previous, after: record });
+    }
+  }
+
+  for (const { collection, before, after } of replaced.values()) {
+    const meta = getCollectionByName(db, collection);
+    if (meta) await cleanupReplacedFiles(projectId, meta, String(after.id), before, after);
+  }
+  for (const { action, collection, record } of changes) {
+    const meta = action === 'delete' ? getCollectionByName(db, collection) : null;
+    if (meta) await cleanupAllRecordFiles(db, projectId, meta, record);
+  }
+}
 
 // ─── M14: ambil record utk snapshot file lama (API layer) ────────────────────
 

@@ -1,10 +1,11 @@
-import type { AuthStore, ClientOptions } from './types.js';
+import type { AuthStore, BatchRequest, BatchResult, ClientOptions } from './types.js';
 import { createDefaultAuthStore } from './authStore.js';
 import { AuthService } from './services/authService.js';
 import { RecordService } from './services/recordService.js';
 import { FilesService } from './services/filesService.js';
 import { FunctionsService } from './services/functionsService.js';
 import { RealtimeService } from './services/realtimeService.js';
+import { BatchService } from './services/batchService.js';
 
 export class BaseForge {
   baseUrl: string;
@@ -33,6 +34,11 @@ export class BaseForge {
     this.files = new FilesService(this);
     this.functions = new FunctionsService(this);
     this.realtime = new RealtimeService(this);
+  }
+
+  /** Beberapa create/update/delete lintas koleksi dalam satu transaksi. */
+  batch(requests: BatchRequest[]): Promise<BatchResult[]> {
+    return new BatchService(this).send(requests);
   }
 
   /**

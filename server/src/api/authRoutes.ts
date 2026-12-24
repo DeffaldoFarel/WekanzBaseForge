@@ -39,7 +39,7 @@ import { verifyToken } from '../auth/jwt.js';
 import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { checkRateLimit, secondsUntilReset } from '../auth/rateLimiter.js';
 import { clientIpFromRequest as clientIp } from '../auth/clientIp.js';
-import { apiBaseUrl } from '../core/redirects.js';
+import { apiBaseUrl, validateRedirectTarget } from '../core/redirects.js';
 import { createEmailToken, initEmailTokensTable } from '../auth/emailTokens.js';
 import { isMfaEnabled, initMfaTable } from '../auth/mfa.js';
 import { listAuthFields, validateProfileValues, type ProfileValues } from '../auth/authFields.js';
@@ -79,7 +79,8 @@ async function sendVerificationEmailQuietly(
   db: DatabaseSync,
   projectId: string,
   user: AuthUser,
-  headers: Record<string, unknown>
+  headers: Record<string, unknown>,
+  redirectTo?: string
 ): Promise<void> {
   try {
     if (user.verified) return; // user OAuth verified — skip
@@ -87,7 +88,10 @@ async function sendVerificationEmailQuietly(
     const token = createEmailToken(db, user.id, 'verify');
     // AUD-1-03: apiBaseUrl() menghormati PUBLIC_BASE_URL (operator) — link
     // email tidak lagi murni dari header Host yang bisa dipalsukan.
-    const url = `${apiBaseUrl(headers)}/api/p/${projectId}/auth/verify-email?token=${token}`;
+    // AUD-1-03: origin di luar daftar yang diizinkan diabaikan (link tanpa redirect)
+    const target = validateRedirectTarget(redirectTo ?? null, headers);
+    const redirectQ = target ? `&redirect_to=${encodeURIComponent(target)}` : '';
+    const url = `${apiBaseUrl(headers)}/api/p/${projectId}/auth/verify-email?token=${token}${redirectQ}`;
     const tpl = verificationEmail(getProject(projectId)?.name ?? 'BaseForge', url);
     await sendMail({ to: user.email, subject: tpl.subject, text: tpl.text, html: tpl.html });
   } catch (err) {
@@ -227,7 +231,7 @@ export function createProjectAuthRouter(): Router {
     }
 
     const body = req.body as
-      | { email?: string; password?: string; name?: string; profile?: unknown }
+      | { email?: string; password?: string; name?: string; profile?: unknown; redirectTo?: unknown }
       | undefined;
     if (!body?.email || !body?.password) {
       res.status(400).json({
@@ -272,7 +276,8 @@ export function createProjectAuthRouter(): Router {
       // M23: kirim email verifikasi otomatis (fire-and-forget —
       // kegagalan email TIDAK boleh menggagalkan register).
       // Outbox mode (tanpa SMTP) tetap menyimpan link — dev/test bisa ambil.
-      sendVerificationEmailQuietly(db, req.params.pid, user, req.headers).catch(() => {});
+      const redirectTo = typeof body.redirectTo === 'string' ? body.redirectTo : undefined;
+      sendVerificationEmailQuietly(db, req.params.pid, user, req.headers, redirectTo).catch(() => {});
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Registration failed';
       if (/already registered/i.test(message)) {
