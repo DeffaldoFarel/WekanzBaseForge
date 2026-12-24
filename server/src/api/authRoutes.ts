@@ -15,7 +15,7 @@
 // ============================================================================
 
 import { Router } from '../core/router.js';
-import type { ForgeResponse } from '../core/router.js';
+import type { ForgeRequest, ForgeResponse } from '../core/router.js';
 import { getProjectDb } from '../core/projectDbManager.js';
 import {
   initAuthUsersTable,
@@ -23,14 +23,18 @@ import {
   verifyAuthCredentials,
   findAuthUserById,
   updateAuthUserProfile,
+  changeAuthUserPassword,
+  deleteAuthUser,
 } from '../auth/users.js';
 import {
   initAuthTokensTable,
   issueTokens,
   refreshAccessToken,
   revokeRefreshToken,
+  revokeAllUserTokens,
   AuthUserDisabledError,
 } from '../auth/tokens.js';
+import { validatePasswordStrength } from '../auth/password.js';
 import { verifyToken } from '../auth/jwt.js';
 import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { checkRateLimit, secondsUntilReset } from '../auth/rateLimiter.js';
@@ -42,6 +46,7 @@ import { listAuthFields, validateProfileValues, type ProfileValues } from '../au
 import { sendMail } from '../auth/mailer.js';
 import { verificationEmail } from '../auth/emails.js';
 import { getProject } from '../core/platformDb.js';
+import { realtimeHub } from '../core/realtime.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AuthUser } from '../auth/users.js';
 import type { TokenPair } from '../auth/tokens.js';
@@ -138,6 +143,63 @@ export function respondUserDisabled(res: ForgeResponse): void {
   res.status(403).json({
     error: { code: 'USER_DISABLED', message: 'This account has been disabled' },
   });
+}
+
+/**
+ * Ops-22: pengguna yang login DAN baru saja membuktikan kata sandinya. Dipakai
+ * tindakan yang tidak boleh bisa dilakukan hanya dengan access token curian.
+ * Mengembalikan null bila respons error sudah dikirim.
+ */
+async function requirePassword(
+  req: ForgeRequest,
+  res: ForgeResponse,
+  password: unknown
+): Promise<{ db: DatabaseSync; user: AuthUser } | null> {
+  const db = getAuthDb(req.params.pid);
+  if (!db) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Project not found' } });
+    return null;
+  }
+  const header = req.headers.authorization;
+  const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
+  const result = token ? await verifyProjectUserToken(token, req.params.pid) : null;
+  const signedIn = result?.valid && result.payload
+    ? findAuthUserById(db, result.payload.sub)
+    : undefined;
+  if (!signedIn) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Invalid or missing token' } });
+    return null;
+  }
+
+  // Per akun, bukan per IP: yang dilindungi adalah kata sandi akun ini.
+  const key = `password:${req.params.pid}:${signedIn.id}`;
+  if (!(await checkRateLimit(key, 10, 60_000))) {
+    const retryAfter = await secondsUntilReset(key);
+    res.raw.setHeader('Retry-After', String(retryAfter));
+    res.status(429).json({
+      error: {
+        code: 'RATE_LIMITED',
+        message: `Too many attempts. Please try again in ${retryAfter} seconds.`,
+      },
+    });
+    return null;
+  }
+
+  const user = typeof password === 'string'
+    ? await verifyAuthCredentials(db, signedIn.email, password)
+    : null;
+  // 400, bukan 401: sesinya sah, jadi SDK tidak boleh mencoba refresh.
+  if (!user || user.id !== signedIn.id) {
+    res.status(400).json({
+      error: { code: 'INVALID_PASSWORD', message: 'Current password is incorrect' },
+    });
+    return null;
+  }
+  if (user.disabled) {
+    respondUserDisabled(res);
+    return null;
+  }
+  return { db, user };
 }
 
 export function createProjectAuthRouter(): Router {
@@ -499,6 +561,44 @@ export function createProjectAuthRouter(): Router {
     }
 
     res.json({ user: userPayload(db, user) });
+  });
+
+  // ─── GANTI PASSWORD SENDIRI (Ops-22) ─────────────────────────────────────
+  // POST /api/p/:pid/auth/change-password { currentPassword, newPassword }
+  // Semua sesi dicabut; pemanggil mendapat sesi baru sehingga tetap login.
+  router.post('/api/p/:pid/auth/change-password', async (req, res) => {
+    const body = (req.body ?? {}) as { currentPassword?: unknown; newPassword?: unknown };
+    const verified = await requirePassword(req, res, body.currentPassword);
+    if (!verified) return;
+    const { db, user } = verified;
+
+    const policyError = typeof body.newPassword === 'string'
+      ? validatePasswordStrength(body.newPassword)
+      : 'newPassword is required';
+    if (policyError) {
+      res.status(400).json({ error: { code: 'WEAK_PASSWORD', message: policyError } });
+      return;
+    }
+    await changeAuthUserPassword(db, user.id, body.newPassword as string);
+    revokeAllUserTokens(db, user.id);
+    sendAuthSuccess(db, res, user, await issueTokens(db, user, req.params.pid));
+  });
+
+  // ─── HAPUS AKUN SENDIRI (Ops-22) ─────────────────────────────────────────
+  // POST /api/p/:pid/auth/delete-account { password }
+  // Hanya akunnya. Record milik user tidak disentuh, karena hanya aplikasi yang
+  // tahu mana yang harus ikut hilang; aplikasi menghapusnya sebelum ini.
+  router.post('/api/p/:pid/auth/delete-account', async (req, res) => {
+    const body = (req.body ?? {}) as { password?: unknown };
+    const verified = await requirePassword(req, res, body.password);
+    if (!verified) return;
+    const { db, user } = verified;
+
+    revokeAllUserTokens(db, user.id);
+    deleteAuthUser(db, user.id);
+    // Stream realtime user yang dihapus tidak boleh terus menerima event
+    realtimeHub.disconnectUser(req.params.pid, user.id);
+    res.json({ success: true });
   });
 
   // ─── LOGOUT ──────────────────────────────────────────────────────────────

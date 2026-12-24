@@ -307,6 +307,32 @@ export class AuthService extends BaseService {
   }
 
   /**
+   * Ops-22: ganti kata sandi pengguna yang sedang login. Semua sesi lain
+   * dicabut; sesi ini diganti dengan yang baru sehingga tetap login.
+   * Kata sandi sekarang salah → 400 `INVALID_PASSWORD`.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<AuthResponse> {
+    const res = await this.request<AuthResponse>(
+      `api/p/${this.client.projectId}/auth/change-password`,
+      { method: 'POST', body: { currentPassword, newPassword } }
+    );
+    this.client.authStore.save(res.accessToken, res.refreshToken, res.user);
+    return res;
+  }
+
+  /**
+   * Ops-22: hapus akun pengguna yang sedang login, lalu kosongkan sesinya.
+   * Record miliknya TIDAK ikut terhapus — hapus lebih dulu dari aplikasi.
+   */
+  async deleteAccount(password: string): Promise<void> {
+    await this.request(`api/p/${this.client.projectId}/auth/delete-account`, {
+      method: 'POST',
+      body: { password },
+    });
+    this.client.authStore.clear();
+  }
+
+  /**
    * Set password baru dengan token dari email reset.
    * Semua sesi login lain otomatis di-revoke (logout semua device).
    */

@@ -139,6 +139,36 @@ Rate limit: 10 attempts per minute per IP. When SMTP is configured, a verificati
 * Limits: `name` up to 255 characters, `avatarUrl` up to 2048 characters.
 * The `200 OK` response has the same shape as `GET /me`.
 
+### Change password
+
+`POST /api/p/:pid/auth/change-password` with `Authorization: Bearer <accessToken>`:
+
+```json
+{ "currentPassword": "StrongPassword123!", "newPassword": "EvenStronger456!" }
+```
+
+* `200 OK`: same response shape as sign-in. **All previous sessions are revoked**, including this one; store the new tokens.
+* `400 INVALID_PASSWORD`: the current password is wrong. Accounts created through OAuth have no password and always get this error; use the password reset flow to set one.
+* `400 WEAK_PASSWORD`: the new password does not meet the policy.
+* Rate limit: 10 attempts per minute per account, shared with account deletion.
+
+### Delete account
+
+`POST /api/p/:pid/auth/delete-account` with `Authorization: Bearer <accessToken>` permanently deletes the signed-in user's account:
+
+```json
+{ "password": "StrongPassword123!" }
+```
+
+* `200 OK` response: `{ "success": true }`. Tokens already issued stop working immediately.
+* `400 INVALID_PASSWORD`: the password is wrong.
+* Records the user owns are **not** deleted. Delete them from your app first, while the user is still signed in.
+
+```ts
+await bf.auth.changePassword(currentPassword, newPassword);
+await bf.auth.deleteAccount(password);
+```
+
 ### Sign out
 
 `POST /api/p/:pid/auth/logout` revokes the refresh token so it cannot be used again.
