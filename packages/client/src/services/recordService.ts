@@ -5,6 +5,7 @@ import type {
   ListResult,
   ListOptions,
   GetOneOptions,
+  UpdateOptions,
 } from '../types.js';
 import { ClientResponseError } from '../types.js';
 
@@ -118,12 +119,21 @@ export class RecordService extends BaseService {
   }
 
   /**
-   * Mengubah record yang sudah ada
+   * Mengubah record yang sudah ada.
+   * Ops-21: isi `expectedUpdated` agar perubahan dari tab/perangkat lain tidak
+   * tertimpa; konflik → ClientResponseError 412 dengan code `VERSION_CONFLICT`.
    */
-  async update<T = RecordModel>(id: string, data: Record<string, unknown> | FormData): Promise<T> {
+  async update<T = RecordModel>(
+    id: string,
+    data: Record<string, unknown> | FormData,
+    options: UpdateOptions = {}
+  ): Promise<T> {
+    const headers = { ...options.headers };
+    if (options.expectedUpdated !== undefined) headers['If-Match'] = `"${options.expectedUpdated}"`;
     const res = await this.request<{ record: T }>(`${this.basePath}/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: data as BodyInit,
+      headers,
     });
     return res.record;
   }

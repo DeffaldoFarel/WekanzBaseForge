@@ -39,7 +39,7 @@ import {
 import { fireWebhooks } from '../core/webhooks.js';
 import { fireTriggersSafe } from '../core/triggerExecutor.js';
 import { realtimeHub } from '../core/realtime.js';
-import { DuplicateIdError, DuplicateEmailError, RestrictError } from '../core/records.js';
+import { DuplicateIdError, DuplicateEmailError, RestrictError, VersionConflictError, parseIfMatch } from '../core/records.js';
 import type { CollectionDefinition, IndexDefinition } from '../core/schema.js';
 import type { CollectionRules } from '../core/rules.js';
 import type { FieldDefinition } from '../core/fieldTypes.js';
@@ -355,7 +355,9 @@ export function createDatabaseRouter(): Router {
       const db = getProjectDb(req.params.pid);
       const body = (req.body ?? {}) as Record<string, unknown>;
       const oldRecord = snapshotRecord(db, req.params.name, req.params.id);
-      const record = await updateRecordAsync(db, req.params.name, req.params.id, body);
+      const record = await updateRecordAsync(
+        db, req.params.name, req.params.id, body, undefined, parseIfMatch(req.headers['if-match'])
+      );
       if (!record) {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Record not found' } });
         return;
@@ -645,6 +647,12 @@ function handleError(res: { status: (c: number) => { json: (d: unknown) => void 
 
   if (/cashflow integrity/i.test(message)) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', message } });
+    return;
+  }
+
+  // Ops-21: If-Match tidak cocok → record sudah diubah penulis lain
+  if (err instanceof VersionConflictError) {
+    res.status(412).json({ error: { code: 'VERSION_CONFLICT', message } });
     return;
   }
 

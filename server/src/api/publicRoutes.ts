@@ -29,6 +29,7 @@ import {
   cleanupAllRecordFiles,
   checkUpdateAccess, // AUD-4-01: pre-flight gate PATCH multipart
 } from '../core/records.js';
+import { VersionConflictError, parseIfMatch, assertRecordVersion } from '../core/records.js'; // Ops-21
 import { StorageQuotaExceededError } from '../core/storageQuota.js'; // AUD-4-04
 import { RequestContext } from '../core/query/sqlBuilder.js';
 import { ForbiddenError } from '../core/rules.js';
@@ -97,6 +98,11 @@ function handleErrorPublic(res: {
   // M40: email duplikat di auth collection → 409 EMAIL_TAKEN
   if (err instanceof DuplicateEmailError) {
     res.status(409).json({ error: { code: 'EMAIL_TAKEN', message: err.message } });
+    return;
+  }
+  // Ops-21: If-Match tidak cocok → record sudah diubah penulis lain
+  if (err instanceof VersionConflictError) {
+    res.status(412).json({ error: { code: 'VERSION_CONFLICT', message: err.message } });
     return;
   }
   // AUD-4-04: kuota storage terlampaui → 413 (dari multipartToRecordData)
@@ -454,6 +460,11 @@ export function createPublicRouter(): Router {
         return;
       }
 
+      // Ops-21: tolak versi lama SEBELUM file multipart ditulis ke disk.
+      // Pengecekan yang menentukan diulang di updateRecord, di dalam write lock.
+      const expectedUpdated = parseIfMatch(req.headers['if-match']);
+      assertRecordVersion(access.existing, expectedUpdated);
+
       // M14: snapshot file lama SEBELUM update (untuk cleanup yang diganti)
       const oldRecord = access.existing;
       // Multipart: updateMultipartRecord menghapus file yang baru ditulis bila
@@ -463,11 +474,11 @@ export function createPublicRouter(): Router {
       let record;
       if (isMultipart && rawBody) {
         ({ record, data: body } = await updateMultipartRecord(
-          db, req.params.pid, meta, req.params.id, rawBody, req.headers['content-type'] ?? '', reqCtx
+          db, req.params.pid, meta, req.params.id, rawBody, req.headers['content-type'] ?? '', reqCtx, expectedUpdated
         ));
       } else {
         body = (req.body ?? {}) as Record<string, unknown>;
-        record = await updateRecordAsync(db, req.params.name, req.params.id, body, reqCtx);
+        record = await updateRecordAsync(db, req.params.name, req.params.id, body, reqCtx, expectedUpdated);
       }
       if (!record) {
         res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Record not found' } });

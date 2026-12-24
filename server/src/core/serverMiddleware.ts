@@ -50,8 +50,9 @@ export const corsMiddleware: Middleware = (req, res) => {
     res.raw.setHeader('Vary', 'Origin'); // cache tidak boleh mencampur origin
   }
   res.raw.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  // Ops-21: If-Match — update record bersyarat (cek versi)
   // AUD-8-O1: X-API-Key — header autentikasi kedua platform (M26)
-  res.raw.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key');
+  res.raw.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, If-Match');
   // AUD-8-O2: nosniff global (serve file sudah punya — ini menutup sisanya)
   res.raw.setHeader('X-Content-Type-Options', 'nosniff');
 

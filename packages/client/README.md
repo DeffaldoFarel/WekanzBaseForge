@@ -17,7 +17,7 @@ npm install @wekanz/baseforge
 ## Quick Start
 
 ```typescript
-import { BaseForge } from '@wekanz/baseforge';
+import { BaseForge, ClientResponseError } from '@wekanz/baseforge';
 
 // 1. Initialize the client
 const bf = new BaseForge({
@@ -56,6 +56,17 @@ const post = await bf.collection<Post>('posts').getOne(newPost.id);
 await bf.collection<Post>('posts').update(post.id, {
   title: 'Hello BaseForge (Updated)'
 });
+
+// Do not overwrite changes made in another tab or on another device:
+try {
+  await bf.collection<Post>('posts').update(post.id, { title: 'Safe edit' }, {
+    expectedUpdated: post.updated
+  });
+} catch (err) {
+  if (err instanceof ClientResponseError && err.code === 'VERSION_CONFLICT') {
+    // Someone saved a newer version: load it again before saving
+  }
+}
 
 await bf.collection('posts').delete(post.id);
 ```

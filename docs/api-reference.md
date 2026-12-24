@@ -360,6 +360,19 @@ When `listRule` is `null` (admin only), end users receive an empty list, not an 
 
 `200 OK` response: `{ "record": { ... } }`. Failing `updateRule` returns `403 FORBIDDEN`.
 
+**Preventing lost updates:** by default the last write wins. To avoid overwriting a change made in another tab or on another device, send the `updated` value you last read in the `If-Match` header:
+
+```text
+PATCH /api/p/:pid/collections/pages/records/:id
+If-Match: "2026-09-12T17:09:02.306Z"
+```
+
+* If the record has not changed, it is saved. Use the `updated` value from the response for the next save.
+* If it has changed, nothing is written and the response is `412 VERSION_CONFLICT`. Load the record again, then decide which version to keep.
+* A value that is not an `updated` timestamp returns `400`. Without the header, or with `If-Match: *`, no check is made.
+* `updated` always changes on every update, even for two updates within the same millisecond.
+* Servers older than this feature ignore the header, so upgrade the server before relying on it.
+
 ### Delete
 
 `DELETE /api/p/:pid/collections/:collection/records/:id`
@@ -694,6 +707,7 @@ Every error uses the same JSON shape:
 | `403 Forbidden` | Rejected by API Rules on create, update or delete; disabled account at sign-in. |
 | `404 Not Found` | Project, collection or record does not exist, including records that fail `viewRule`. |
 | `409 Conflict` | A unique value is already taken, or a custom ID already exists. |
+| `412 Precondition Failed` | The record changed since the version sent in `If-Match` (`VERSION_CONFLICT`). |
 | `429 Too Many Requests` | Rate limit exceeded. |
 
 ---

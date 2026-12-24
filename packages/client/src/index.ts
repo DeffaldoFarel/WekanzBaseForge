@@ -25,6 +25,7 @@ export {
   type ListResult,
   type ListOptions,
   type GetOneOptions,
+  type UpdateOptions,
   type FileOptions,
   type ClientOptions,
   type RealtimeEvent,

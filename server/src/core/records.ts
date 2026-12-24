@@ -62,6 +62,48 @@ export class DuplicateEmailError extends Error {
   }
 }
 
+// Ops-21: PATCH bersyarat — record sudah berubah sejak klien membacanya.
+export class VersionConflictError extends Error {
+  constructor() {
+    super('The record was changed after it was read. Reload it before saving again.');
+    this.name = 'VersionConflictError';
+  }
+}
+
+/**
+ * Ops-21: baca header `If-Match` untuk update record. Nilainya adalah `updated`
+ * milik record yang dibaca klien, boleh dalam tanda kutip (bentuk ETag).
+ * Tanpa header (atau `*`) → undefined = update tanpa syarat, perilaku lama.
+ * Nilai yang tidak dikenali DITOLAK: mengabaikannya berarti klien mengira
+ * terlindungi padahal tulisannya bisa menimpa versi yang lebih baru.
+ */
+export function parseIfMatch(header: string | string[] | undefined): string | undefined {
+  if (header === undefined) return undefined;
+  const value = String(header).trim().replace(/^"(.*)"$/, '$1');
+  if (value === '*') return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+    throw new Error("Invalid If-Match header: must be the record's 'updated' value");
+  }
+  return value;
+}
+
+export function assertRecordVersion(existing: Record<string, unknown>, expectedUpdated: string | undefined): void {
+  if (expectedUpdated !== undefined && existing.updated !== expectedUpdated) {
+    throw new VersionConflictError();
+  }
+}
+
+/**
+ * Ops-21: `updated` adalah penanda versi, jadi harus SELALU berubah. Dua update
+ * dalam milidetik yang sama (atau jam server yang mundur) dulu menghasilkan
+ * nilai kembar, sehingga perubahan kedua tidak terdeteksi.
+ */
+function nextUpdated(previous: unknown): string {
+  const prev = Date.parse(String(previous));
+  const now = Date.now();
+  return new Date(prev >= now ? prev + 1 : now).toISOString();
+}
+
 // M16a: guard view untuk operasi tulis
 function assertNotView(meta: CollectionMeta): void {
   if (isViewCollection(meta)) {
@@ -270,7 +312,8 @@ export async function updateMultipartRecord(
   id: string,
   body: Buffer,
   contentType: string,
-  reqCtx?: RequestContext
+  reqCtx?: RequestContext,
+  expectedUpdated?: string
 ): Promise<{ record: ForgeRecord | null; data: Record<string, unknown> }> {
   assertNotView(meta);
   const parts = await parseRecordMultipart(body, contentType);
@@ -289,7 +332,7 @@ export async function updateMultipartRecord(
       uploaded.push(stored);
       return stored;
     }, db);
-    const record = await updateRecordAsync(db, meta.name, id, data, reqCtx);
+    const record = await updateRecordAsync(db, meta.name, id, data, reqCtx, expectedUpdated);
     if (!record) await cleanup(); // record hilang di tengah jalan → file tak dirujuk
     return { record, data };
   } catch (err) {
@@ -596,10 +639,11 @@ export async function updateRecordAsync(
   collection: string,
   id: string,
   data: Record<string, unknown>,
-  reqCtx?: RequestContext
+  reqCtx?: RequestContext,
+  expectedUpdated?: string
 ): Promise<ForgeRecord | null> {
   const hashes = await prepareUpdateHashes(db, collection, id, data, reqCtx);
-  return updateRecord(db, collection, id, data, reqCtx, hashes);
+  return updateRecord(db, collection, id, data, reqCtx, hashes, expectedUpdated);
 }
 
 /** Treat userId as an ownership boundary only if a rule actually scopes it
@@ -921,9 +965,11 @@ export function updateRecord(
   id: string,
   data: Record<string, unknown>,
   reqCtx?: RequestContext,
-  hashes?: PasswordHashes
+  hashes?: PasswordHashes,
+  expectedUpdated?: string
 ): ForgeRecord | null {
-  return withCashflowWriteLock(db, () => updateRecordInternal(db, collection, id, data, reqCtx, hashes));
+  return withCashflowWriteLock(db, () =>
+    updateRecordInternal(db, collection, id, data, reqCtx, hashes, expectedUpdated));
 }
 
 function updateRecordInternal(
@@ -932,7 +978,8 @@ function updateRecordInternal(
   id: string,
   data: Record<string, unknown>,
   reqCtx?: RequestContext,
-  hashes?: PasswordHashes
+  hashes?: PasswordHashes,
+  expectedUpdated?: string
 ): ForgeRecord | null {
   const meta = mustGetCollection(db, collection);
   const fmap = fieldMap(meta);
@@ -967,6 +1014,11 @@ function updateRecordInternal(
     }
   }
 
+  // ── Ops-21: cek versi DI DALAM write lock, sehingga tidak ada penulis lain
+  //    yang bisa menyela antara pengecekan dan UPDATE. Setelah cek izin:
+  //    pemanggil tanpa izin tetap mendapat 403, bukan petunjuk versi. ──
+  assertRecordVersion(existing, expectedUpdated);
+
   // ── Audit #18: relasi yang di-repoint harus resolve ke record milik user
   //    yang sama (nilai null dibiarkan — mengosongkan relasi sah). ──
   assertRelationsResolvable(db, collection, data, fmap, reqCtx);
@@ -980,8 +1032,8 @@ function updateRecordInternal(
   // atau file lama yang tetap dipakai — cleanupReplacedFiles membandingkan.
 
   // Validasi & bangun SET clause
-  const setClauses: string[] = [`"updated" = strftime('%Y-%m-%dT%H:%M:%fZ','now')`];
-  const params: unknown[] = [];
+  const setClauses: string[] = ['"updated" = ?'];
+  const params: unknown[] = [nextUpdated(existing.updated)];
 
   const now = new Date().toISOString();
 

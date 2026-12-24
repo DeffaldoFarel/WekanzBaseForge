@@ -106,6 +106,16 @@ export interface GetOneOptions {
   headers?: Record<string, string>;
 }
 
+export interface UpdateOptions {
+  /**
+   * Ops-21: nilai `updated` dari record yang terakhir dibaca. Bila record sudah
+   * berubah sejak itu, server menolak dengan 412 `VERSION_CONFLICT` alih-alih
+   * menimpa perubahan yang lebih baru. Tanpa opsi ini, penulis terakhir menang.
+   */
+  expectedUpdated?: string;
+  headers?: Record<string, string>;
+}
+
 export interface FileOptions {
   thumb?: string; // Format PocketBase: '100x100', '300x0', '0x200', '200x200f'
 }
