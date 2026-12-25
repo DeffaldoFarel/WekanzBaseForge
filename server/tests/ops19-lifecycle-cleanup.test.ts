@@ -5,6 +5,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -41,6 +42,7 @@ import {
   trackRequest,
   flushMetrics,
 } from '../src/core/metrics.js';
+import { realtimeHub } from '../src/core/realtime.js';
 
 after(() => {
   try {
@@ -171,4 +173,77 @@ test('Ops-19: Graceful shutdown menutup server HTTP, menghentikan scheduler, flu
   // Verifikasi metrics ter-flush ke platform.db
   const remainingFlush = flushMetrics();
   assert.equal(remainingFlush, 0, 'Buffer metrics harus sudah kosong karena sudah ter-flush saat shutdown');
+});
+
+/** Server sungguhan: /realtime = SSE lewat hub, /slow = menjawab setelah 300 ms, /stuck = tidak pernah menjawab. */
+async function startServer() {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/realtime') realtimeHub.connect(res, undefined, 'p_drain');
+    else if (req.url === '/slow') setTimeout(() => res.end('selesai'), 300);
+    else if (req.url !== '/stuck') res.end('ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  // Agent keep-alive: koneksi menganggur pun tidak boleh menahan shutdown.
+  const agent = new http.Agent({ keepAlive: true });
+  const open = (url: string) =>
+    new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get({ port, host: '127.0.0.1', path: url, agent }, resolve).on('error', reject);
+    });
+  const read = async (url: string) => {
+    let body = '';
+    for await (const chunk of await open(url)) body += chunk;
+    return body;
+  };
+  return { server, agent, open, read };
+}
+
+async function timeShutdown(server: http.Server, timeoutMs: number): Promise<number> {
+  const start = Date.now();
+  await gracefulShutdown({ server }, { exitProcess: false, timeoutMs });
+  return Date.now() - start;
+}
+
+test('Ops-25: koneksi realtime yang terbuka tidak menahan shutdown', { timeout: 10_000 }, async () => {
+  const { server, agent, open, read } = await startServer();
+  const streams = await Promise.all([open('/realtime'), open('/realtime')]);
+  const ended = streams.map(
+    (stream) => new Promise<void>((resolve) => stream.on('end', resolve).resume())
+  );
+  assert.equal(await read('/'), 'ok');
+  assert.equal(realtimeHub.stats().clients, 2);
+
+  const took = await timeShutdown(server, 6000);
+
+  assert.ok(took < 1500, `shutdown butuh ${took} ms`);
+  await Promise.all(ended); // ditutup rapi, bukan diputus
+  assert.equal(realtimeHub.stats().clients, 0);
+  agent.destroy();
+});
+
+test('Ops-25: request yang sedang berjalan tetap dijawab sampai selesai', { timeout: 10_000 }, async () => {
+  const { server, agent, read } = await startServer();
+  const answer = read('/slow');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const took = await timeShutdown(server, 6000);
+
+  assert.equal(await answer, 'selesai');
+  assert.ok(took < 1500, `shutdown butuh ${took} ms`);
+  agent.destroy();
+});
+
+test('Ops-25: request yang macet diputus, dan buffer tetap tersimpan', { timeout: 10_000 }, async () => {
+  initPlatformDb();
+  const { server, agent, open } = await startServer();
+  const stuck = assert.rejects(open('/stuck'));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  trackRequest('p_shutdown_test', 10, 20);
+
+  const took = await timeShutdown(server, 1000);
+
+  assert.ok(took >= 400 && took < 1000, `shutdown butuh ${took} ms`);
+  await stuck;
+  assert.equal(flushMetrics(), 0, 'metrics harus sudah tersimpan');
+  agent.destroy();
 });

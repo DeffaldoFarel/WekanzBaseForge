@@ -265,6 +265,21 @@ class RealtimeHub {
     return closed;
   }
 
+  /**
+   * Tutup semua koneksi realtime — dipanggil saat server berhenti. Aliran SSE
+   * tidak pernah selesai sendiri, jadi tanpa ini shutdown menunggu selamanya.
+   */
+  disconnectAll(): void {
+    for (const client of this.clients.values()) {
+      this.clients.delete(client.id);
+      try {
+        client.res.end();
+      } catch {
+        // sudah tertutup
+      }
+    }
+  }
+
   // ── Ops-6: bulk sync — GANTI seluruh subscription set (semantik PocketBase) ──
   // Dipanggil oleh POST /api/p/:pid/realtime ({clientId, subscriptions}).
   // Idempotent: state akhir = set yang dikirim, apa pun state sebelumnya.

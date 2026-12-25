@@ -3,7 +3,8 @@
 //
 // Menjamin saat proses menerima sinyal SIGTERM (systemd restart/stop, docker stop)
 // atau SIGINT (Ctrl+C di terminal):
-//   1. HTTP server berhenti menerima koneksi baru (server.close).
+//   1. HTTP server berhenti menerima koneksi baru, aliran realtime ditutup, dan
+//      request yang sedang berjalan ditunggu paling lama separuh batas waktu.
 //   2. Seluruh background schedulers & timers dihentikan (scheduler, backup, monitor, cleanup).
 //   3. Buffer in-memory di-flush ke disk (metrics, API key usage).
 //   4. PRAGMA wal_checkpoint(PASSIVE) dijalankan dan semua koneksi DB ditutup.
@@ -15,6 +16,7 @@ import { flushMetrics } from './metrics.js';
 import { flushApiKeyUsage } from '../auth/apiKeys.js';
 import { closeAllProjectDbs, getProjectDb } from './projectDbManager.js';
 import { closePlatformDb } from './platformDb.js';
+import { realtimeHub } from './realtime.js';
 
 export interface Schedulable {
   stop: () => void;
@@ -32,6 +34,40 @@ export interface ShutdownOptions {
 }
 
 let isShuttingDown = false;
+
+/**
+ * Tutup server tanpa menunggu koneksi yang tidak akan selesai sendiri: aliran
+ * realtime dan koneksi keep-alive yang menganggur. Request yang masih berjalan
+ * setelah `graceMs` diputus, supaya buffer dan database tetap sempat ditutup
+ * rapi (dulu proses keburu dipaksa berhenti dan keduanya terlewat).
+ */
+async function closeServer(server: http.Server, graceMs: number): Promise<void> {
+  // Berulang, karena koneksi yang masih hidup bisa selesai atau membuka
+  // aliran realtime baru setelah server ditutup.
+  const release = () => {
+    realtimeHub.disconnectAll();
+    server.closeIdleConnections();
+  };
+  const closed = new Promise<void>((resolve) => {
+    server.close((err) => {
+      if (err) {
+        console.error('[shutdown] error closing HTTP server:', err.message);
+      } else {
+        console.log('[shutdown] HTTP server closed');
+      }
+      resolve();
+    });
+  });
+  release();
+  const releaseTimer = setInterval(release, 50);
+  const graceTimer = setTimeout(() => {
+    console.warn(`[shutdown] requests still running after ${graceMs}ms, closing their connections`);
+    server.closeAllConnections();
+  }, graceMs);
+  await closed;
+  clearInterval(releaseTimer);
+  clearTimeout(graceTimer);
+}
 
 /**
  * Menjalankan urutan graceful shutdown secara teratur.
@@ -61,16 +97,7 @@ export async function gracefulShutdown(
   try {
     // 1. Tutup HTTP server (tolak koneksi baru, biarkan in-flight request tuntas)
     if (resources.server && resources.server.listening) {
-      await new Promise<void>((resolve) => {
-        resources.server!.close((err) => {
-          if (err) {
-            console.error('[shutdown] error closing HTTP server:', err.message);
-          } else {
-            console.log('[shutdown] HTTP server closed');
-          }
-          resolve();
-        });
-      });
+      await closeServer(resources.server, timeoutMs / 2);
     }
 
     // 2. Hentikan seluruh scheduler & background interval
