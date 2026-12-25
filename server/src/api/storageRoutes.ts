@@ -20,6 +20,7 @@ import { getStorageQuotaBytes, setStorageQuotaBytes, getStorageUsageBytes, DEFAU
 import { RequestContext } from '../core/query/sqlBuilder.js';
 import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { extractApiKey, resolveApiKey, ApiKeyError } from '../auth/apiKeys.js'; // M26
+import { extractPersonalKey, resolvePersonalKey } from '../auth/personalKeys.js'; // Ops-24
 import { requireAdmin, validateToken } from '../platform/adminAuth.js';
 import { getThumb, isThumbable } from '../core/thumbs.js';
 
@@ -61,12 +62,18 @@ export function createStorageRouter(): Router {
       // ── Identitas peminta (admin bypass, end user via JWT, M26: API key read) ──
       let reqCtx: RequestContext | undefined;
       const apiKey = extractApiKey(req.headers as Record<string, unknown>);
-      if (apiKey) {
+      const personalKey = extractPersonalKey(req.headers as Record<string, unknown>);
+      if (apiKey || personalKey) {
         // M26: API key = service access (scope read cukup — file GET)
         // Invalid → ApiKeyError 401/403/429
         try {
-          await resolveApiKey(db, apiKey, { pid });
-          reqCtx = undefined; // service → bypass rules
+          if (personalKey) {
+            // Ops-24: bertindak sebagai pemiliknya — viewRule tetap berlaku
+            reqCtx = { auth: await resolvePersonalKey(db, personalKey, { pid }) };
+          } else {
+            await resolveApiKey(db, apiKey!, { pid });
+            reqCtx = undefined; // service → bypass rules
+          }
         } catch (err) {
           if (err instanceof ApiKeyError) {
             res.status(err.status).json({ error: { code: err.code, message: err.message } });

@@ -68,13 +68,13 @@ export function initApiKeysTable(db: DatabaseSync): void {
   `);
 }
 
-interface KeyRow {
+export interface KeyRow {
   id: string; name: string; key_hash: string; key_hint: string;
   scope: string; created: string; last_used: string | null;
-  requests: number; revoked: number;
+  requests: number;
 }
 
-function rowToInfo(row: KeyRow): ApiKeyInfo {
+export function rowToInfo(row: KeyRow): ApiKeyInfo {
   return {
     id: row.id,
     name: row.name,
@@ -86,11 +86,11 @@ function rowToInfo(row: KeyRow): ApiKeyInfo {
   };
 }
 
-function hashKey(key: string): string {
+export function hashKey(key: string): string {
   return crypto.createHash('sha256').update(key).digest('hex');
 }
 
-function keyHint(key: string): string {
+export function keyHint(key: string): string {
   return `${key.slice(0, 11)}…${key.slice(-4)}`;
 }
 
@@ -132,15 +132,14 @@ export function listApiKeys(db: DatabaseSync): ApiKeyInfo[] {
     .all() as unknown as KeyRow[];
 
   // Merge buffer (real-time) — pola M24
-  return rows.map((row) => {
-    const info = rowToInfo(row);
-    const buf = usageBuffer.get(row.id);
-    if (buf) {
-      info.requests += buf.requests;
-      info.lastUsed = buf.lastUsed;
-    }
-    return info;
-  });
+  return rows.map((row) => mergeKeyUsage(rowToInfo(row)));
+}
+
+/** Tambahkan pemakaian yang belum di-flush ke DB. */
+export function mergeKeyUsage(info: ApiKeyInfo): ApiKeyInfo {
+  const buf = usageBuffer.get(info.id);
+  if (!buf) return info;
+  return { ...info, requests: info.requests + buf.requests, lastUsed: buf.lastUsed };
 }
 
 export function revokeApiKey(db: DatabaseSync, keyId: string): boolean {
@@ -154,10 +153,14 @@ export function revokeApiKey(db: DatabaseSync, keyId: string): boolean {
 
 // ─── Usage buffer (pola M24: O(1) memory, flush batch) ────────────────────────
 
-const usageBuffer = new Map<string, { pid: string; requests: number; lastUsed: string }>();
+const usageBuffer = new Map<
+  string,
+  { pid: string; table: string; requests: number; lastUsed: string }
+>();
 
-function trackKeyUsage(pid: string, keyId: string): void {
-  const buf = usageBuffer.get(keyId) ?? { pid, requests: 0, lastUsed: '' };
+/** `table` adalah konstanta milik modul kunci, bukan masukan pengguna. */
+export function trackKeyUsage(pid: string, keyId: string, table = '_api_keys'): void {
+  const buf = usageBuffer.get(keyId) ?? { pid, table, requests: 0, lastUsed: '' };
   buf.requests += 1;
   buf.lastUsed = new Date().toISOString();
   usageBuffer.set(keyId, buf);
@@ -175,7 +178,7 @@ export function flushApiKeyUsage(projectDbOf: (pid: string) => DatabaseSync | nu
     if (!db) continue;
     try {
       db.prepare(
-        `UPDATE _api_keys SET requests = requests + ?, last_used = ? WHERE id = ?`
+        `UPDATE ${buf.table} SET requests = requests + ?, last_used = ? WHERE id = ?`
       ).run(buf.requests, buf.lastUsed, keyId);
       flushed++;
     } catch (err) {
@@ -206,6 +209,27 @@ export interface ApiKeyAccess {
   scope: ApiKeyScope;
 }
 
+export function assertScope(scope: string, write?: boolean): void {
+  if (write && scope !== 'write') {
+    throw new ApiKeyError(
+      403,
+      'INSUFFICIENT_SCOPE',
+      "This API key is read-only — a 'write' scope key is required for this operation"
+    );
+  }
+}
+
+/** Batas per kunci (terpisah dari per-IP) — M18d: ASYNC */
+export async function assertWithinRateLimit(keyId: string): Promise<void> {
+  if (!(await checkRateLimit(`apikey:${keyId}`, API_KEY_RATE_LIMIT, 60_000))) {
+    throw new ApiKeyError(
+      429,
+      'RATE_LIMITED',
+      `API key rate limit exceeded (${API_KEY_RATE_LIMIT} requests/minute)`
+    );
+  }
+}
+
 /**
  * Validasi sebuah API key terhadap project DB + scope yang dibutuhkan route.
  * Melempar ApiKeyError (401 invalid / 403 scope / 429 rate limit).
@@ -227,22 +251,8 @@ export async function resolveApiKey(
     throw new ApiKeyError(401, 'INVALID_API_KEY', 'Invalid or revoked API key');
   }
 
-  if (opts.write && row.scope !== 'write') {
-    throw new ApiKeyError(
-      403,
-      'INSUFFICIENT_SCOPE',
-      "This API key is read-only — a 'write' scope key is required for this operation"
-    );
-  }
-
-  // Rate limit per key (terpisah dari per-IP) — M18d: ASYNC
-  if (!(await checkRateLimit(`apikey:${row.id}`, API_KEY_RATE_LIMIT, 60_000))) {
-    throw new ApiKeyError(
-      429,
-      'RATE_LIMITED',
-      `API key rate limit exceeded (${API_KEY_RATE_LIMIT} requests/minute)`
-    );
-  }
+  assertScope(row.scope, opts.write);
+  await assertWithinRateLimit(row.id);
 
   // Usage in-memory (pola M24 — pid disimpan dalam entry utk flush)
   trackKeyUsage(opts.pid, row.id);

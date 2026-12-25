@@ -105,4 +105,5 @@ Jurnal ini bersifat historis. Setiap catatan mencerminkan kondisi kode saat mile
 | [ops16-auth-custom-fields](./ops16-auth-custom-fields.md) | Ops-16 — Custom profile field pada _auth_users (paritas Supabase, versi tervalidasi) |
 | [ops17-ts-sdk-401-fix](./ops17-ts-sdk-401-fix.md) | Ops-17 — SDK TypeScript: 401 pada endpoint anonim disamarkan jadi SESSION_EXPIRED |
 | [ops21-version-check](./ops21-version-check.md) | Ops-21 — Cek versi saat update (`If-Match`): mencegah lost update |
+| [ops24-personal-keys](./ops24-personal-keys.md) | Ops-24 — Kunci API pribadi: akses atas nama satu user, rules tetap berlaku |
 | [real-test-dashboard-provisioning](./real-test-dashboard-provisioning.md) | Temuan real-test BaseForge: provisioning WekanzDashboard (2026-09-18) |

@@ -40,6 +40,7 @@ import { checkSearchRateLimit } from '../core/searchGuard.js'; // M18e
 import { checkRateLimit } from '../auth/rateLimiter.js';
 import { clientIpFromRequest } from '../auth/clientIp.js';
 import { extractApiKey, resolveApiKey, ApiKeyError } from '../auth/apiKeys.js'; // M26
+import { extractPersonalKey, resolvePersonalKey } from '../auth/personalKeys.js'; // Ops-24
 // M19: agregasi lewat REST publik — WAJIB meneruskan reqCtx supaya listRule
 // ikut membatasi baris yang dihitung (COUNT saja sudah membocorkan data).
 import { aggregate, AggregateFunction } from '../core/aggregates.js';
@@ -661,6 +662,12 @@ async function resolveEndUserCtx(
   if (apiKey && db && opts.pid) {
     await resolveApiKey(db, apiKey, { write: opts.write, pid: opts.pid });
     return undefined as unknown as RequestContext; // service → bypass rules
+  }
+
+  // Ops-24: kunci pribadi bertindak sebagai pemiliknya — rules TETAP berlaku
+  const personalKey = extractPersonalKey(req.headers as Record<string, unknown>);
+  if (personalKey && db && opts.pid) {
+    return { auth: await resolvePersonalKey(db, personalKey, { write: opts.write, pid: opts.pid }) };
   }
 
   const bearer = extractBearer(req.headers.authorization ?? null);

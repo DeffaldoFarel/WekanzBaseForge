@@ -189,3 +189,15 @@ export interface AuthStore {
   /** Opsional: jalankan `work` tanpa tab lain yang me-refresh sesi bersamaan. */
   lock?<T>(work: () => Promise<T>): Promise<T>;
 }
+
+/** Ops-24: kunci API pribadi, tanpa isi kuncinya. */
+export interface ApiKeyInfo {
+  id: string;
+  name: string;
+  scope: 'read' | 'write';
+  /** Potongan untuk mengenalinya, misalnya `bfp_1234567…89ab`. */
+  hint: string;
+  created: string;
+  lastUsed: string | null;
+  requests: number;
+}

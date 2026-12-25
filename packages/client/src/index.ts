@@ -34,4 +34,5 @@ export {
   type RealtimeEvent,
   type RealtimeListener,
   type AuthStore,
+  type ApiKeyInfo,
 } from './types.js';

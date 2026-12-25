@@ -1,6 +1,7 @@
 import { BaseService } from './baseService.js';
 import { ClientResponseError } from '../types.js';
 import type {
+  ApiKeyInfo,
   AuthResponse,
   AuthStore,
   AuthUser,
@@ -372,6 +373,48 @@ export class AuthService extends BaseService {
       body: { password },
     });
     this.client.authStore.clear();
+  }
+
+  // ─── Ops-24: kunci API pribadi ───────────────────────────────────────────────
+
+  /**
+   * Buat kunci yang bertindak sebagai pengguna ini; API Rules tetap berlaku.
+   * `key` hanya dikembalikan sekali. Semua kunci dicabut bila password diganti.
+   */
+  async createApiKey(options: {
+    name: string;
+    scope: 'read' | 'write';
+    password: string;
+  }): Promise<{ apiKey: ApiKeyInfo; key: string }> {
+    return this.request(`api/p/${this.client.projectId}/auth/api-keys`, {
+      method: 'POST',
+      body: options,
+    });
+  }
+
+  async listApiKeys(): Promise<ApiKeyInfo[]> {
+    const { keys } = await this.request<{ keys: ApiKeyInfo[] }>(
+      `api/p/${this.client.projectId}/auth/api-keys`,
+      { method: 'GET' }
+    );
+    return keys;
+  }
+
+  async revokeApiKey(id: string): Promise<void> {
+    await this.request(`api/p/${this.client.projectId}/auth/api-keys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /** Pakai kunci pribadi sebagai sesi, misalnya di skrip atau server. */
+  async useApiKey(key: string): Promise<AuthUser> {
+    this.client.authStore.save(key, '', null);
+    try {
+      return (await this.me()).user;
+    } catch (err) {
+      this.client.authStore.clear();
+      throw err;
+    }
   }
 
   /**

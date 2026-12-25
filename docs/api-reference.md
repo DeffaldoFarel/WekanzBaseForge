@@ -22,6 +22,7 @@ http://localhost:5100/api/p/<PROJECT_ID>/...
 |---|---|---|
 | Anonymous | — | Applied. Conditions that reference `@request.auth` always evaluate to false. |
 | End user | `Authorization: Bearer <accessToken>` | Applied. |
+| Personal API key | `Authorization: Bearer bfp_...` or `X-API-Key: bfp_...` | Enforced, as the user who owns the key. |
 | Project API key | `Authorization: Bearer bf_...` or `X-API-Key: bf_...` | **Bypassed** (service-level access). |
 | Admin | `Authorization: Bearer <adminToken>` | **Bypassed**. |
 
@@ -152,6 +153,22 @@ Rate limit: 10 attempts per minute per IP. When SMTP is configured, a verificati
 * `400 INVALID_PASSWORD`: the current password is wrong. Accounts created through OAuth have no password and always get this error; use the password reset flow to set one.
 * `400 WEAK_PASSWORD`: the new password does not meet the policy.
 * Rate limit: 10 attempts per minute per account, shared with account deletion.
+
+### Personal API keys
+
+A personal key acts as the user who created it, and API Rules still apply. Use one when a script, an integration or an AI agent works on behalf of a person, instead of a project API key, which can read everyone's data.
+
+| Request | Result |
+|---|---|
+| `POST /api/p/:pid/auth/api-keys` with `{ "name", "scope", "password" }` | `201` with `{ "apiKey", "key" }`. The full key is shown only once. |
+| `GET /api/p/:pid/auth/api-keys` | `{ "keys": [...] }`, with usage but without the keys themselves. |
+| `DELETE /api/p/:pid/auth/api-keys/:keyId` | Revokes the key immediately. |
+
+* These three endpoints need a signed-in session. A key cannot create, list or revoke keys.
+* `scope` is `read` (default) or `write`. Creating a key requires the account's current password.
+* Keys work on records, batches, files and `GET /auth/me`. They do **not** work on other `/auth/*` endpoints, functions or realtime.
+* All of a user's keys are revoked when their password is changed or reset. Keys of a disabled account stop working.
+* Limits: 20 keys per account, 300 requests per minute per key.
 
 ### Delete account
 

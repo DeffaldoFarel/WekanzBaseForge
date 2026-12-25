@@ -15,6 +15,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { generateId } from '../core/router.js';
 import { hashPassword, verifyPassword, validatePasswordStrength, TIMING_EQUALIZER_HASH, rehashIfOutdated } from './password.js';
+import { revokeAllPersonalKeys } from './personalKeys.js';
 import {
   listAuthFields,
   extractProfile,
@@ -409,6 +410,8 @@ export async function changeAuthUserPassword(
        updated = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`
     )
     .run(hash, id);
+  // Ops-24: kunci pribadi dibuat dengan bukti password lama.
+  revokeAllPersonalKeys(db, id);
   return result.changes > 0;
 }
 
@@ -471,6 +474,7 @@ export function updateAuthUserProfile(
 // ─── DELETE ──────────────────────────────────────────────────────────────────
 
 export function deleteAuthUser(db: DatabaseSync, id: string): boolean {
+  revokeAllPersonalKeys(db, id);
   const result = db.prepare('DELETE FROM _auth_users WHERE id = ?').run(id);
   return result.changes > 0;
 }

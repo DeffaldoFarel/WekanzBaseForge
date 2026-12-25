@@ -15,6 +15,7 @@ import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { findAuthUserById } from '../auth/users.js';
 import { requireAdmin, validateToken } from '../platform/adminAuth.js';
 import { extractApiKey, resolveApiKey, ApiKeyError } from '../auth/apiKeys.js';
+import { extractPersonalKey, resolvePersonalKey } from '../auth/personalKeys.js';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   bucketUpload,
@@ -75,6 +76,11 @@ async function resolveBucketActor(
   pid: string,
   write: boolean
 ): Promise<BucketActor> {
+  const personalKey = extractPersonalKey(req.headers);
+  if (personalKey) {
+    const owner = await resolvePersonalKey(db, personalKey, { pid, write });
+    return { kind: 'user', userId: owner.id };
+  }
   const apiKey = extractApiKey(req.headers);
   if (req.headers['x-api-key'] && !apiKey) {
     throw new ApiKeyError(401, 'INVALID_API_KEY', 'Invalid API key');

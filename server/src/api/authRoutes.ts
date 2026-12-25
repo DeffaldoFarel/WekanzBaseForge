@@ -37,6 +37,15 @@ import {
 import { validatePasswordStrength } from '../auth/password.js';
 import { verifyToken } from '../auth/jwt.js';
 import { verifyProjectUserToken } from '../auth/projectUserToken.js';
+import { ApiKeyError } from '../auth/apiKeys.js';
+import {
+  createPersonalKey,
+  extractPersonalKey,
+  listPersonalKeys,
+  resolvePersonalKey,
+  revokePersonalKey,
+  PersonalKeyLimitError,
+} from '../auth/personalKeys.js';
 import { checkRateLimit, secondsUntilReset } from '../auth/rateLimiter.js';
 import { clientIpFromRequest as clientIp } from '../auth/clientIp.js';
 import { apiBaseUrl, validateRedirectTarget } from '../core/redirects.js';
@@ -150,14 +159,13 @@ export function respondUserDisabled(res: ForgeResponse): void {
 }
 
 /**
- * Ops-22: pengguna yang login DAN baru saja membuktikan kata sandinya. Dipakai
- * tindakan yang tidak boleh bisa dilakukan hanya dengan access token curian.
- * Mengembalikan null bila respons error sudah dikirim.
+ * Pengguna dari access token. Kunci pribadi sengaja tidak diterima: kunci tidak
+ * boleh dipakai untuk membuat, melihat, atau mencabut kunci lain. Mengembalikan
+ * null bila respons error sudah dikirim.
  */
-async function requirePassword(
+async function requireSession(
   req: ForgeRequest,
-  res: ForgeResponse,
-  password: unknown
+  res: ForgeResponse
 ): Promise<{ db: DatabaseSync; user: AuthUser } | null> {
   const db = getAuthDb(req.params.pid);
   if (!db) {
@@ -167,13 +175,29 @@ async function requirePassword(
   const header = req.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
   const result = token ? await verifyProjectUserToken(token, req.params.pid) : null;
-  const signedIn = result?.valid && result.payload
+  const user = result?.valid && result.payload
     ? findAuthUserById(db, result.payload.sub)
     : undefined;
-  if (!signedIn) {
+  if (!user) {
     res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Invalid or missing token' } });
     return null;
   }
+  return { db, user };
+}
+
+/**
+ * Ops-22: pengguna yang login DAN baru saja membuktikan kata sandinya. Dipakai
+ * tindakan yang tidak boleh bisa dilakukan hanya dengan access token curian.
+ * Mengembalikan null bila respons error sudah dikirim.
+ */
+async function requirePassword(
+  req: ForgeRequest,
+  res: ForgeResponse,
+  password: unknown
+): Promise<{ db: DatabaseSync; user: AuthUser } | null> {
+  const session = await requireSession(req, res);
+  if (!session) return null;
+  const { db, user: signedIn } = session;
 
   // Per akun, bukan per IP: yang dilindungi adalah kata sandi akun ini.
   const key = `password:${req.params.pid}:${signedIn.id}`;
@@ -415,6 +439,19 @@ export function createProjectAuthRouter(): Router {
       return;
     }
 
+    // Ops-24: kunci pribadi boleh menanyakan siapa pemiliknya
+    const personalKey = extractPersonalKey(req.headers);
+    if (personalKey) {
+      try {
+        const { id } = await resolvePersonalKey(db, personalKey, { pid: req.params.pid });
+        res.json({ user: userPayload(db, findAuthUserById(db, id)!) });
+      } catch (err) {
+        if (!(err instanceof ApiKeyError)) throw err;
+        res.status(err.status).json({ error: { code: err.code, message: err.message } });
+      }
+      return;
+    }
+
     // Verifikasi JWT access token
     const authHeader = req.headers.authorization;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
@@ -603,6 +640,54 @@ export function createProjectAuthRouter(): Router {
     deleteAuthUser(db, user.id);
     // Stream realtime user yang dihapus tidak boleh terus menerima event
     realtimeHub.disconnectUser(req.params.pid, user.id);
+    res.json({ success: true });
+  });
+
+  // ─── KUNCI API PRIBADI (Ops-24) ──────────────────────────────────────────
+  // POST   /api/p/:pid/auth/api-keys { password, name, scope? } → key sekali saja
+  // GET    /api/p/:pid/auth/api-keys
+  // DELETE /api/p/:pid/auth/api-keys/:keyId
+  // Kunci bertindak sebagai pemiliknya; API Rules tetap berlaku.
+  router.post('/api/p/:pid/auth/api-keys', async (req, res) => {
+    const body = (req.body ?? {}) as { password?: unknown; name?: unknown; scope?: unknown };
+    const { scope = 'read' } = body;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (scope !== 'read' && scope !== 'write') {
+      res.status(400).json({
+        error: { code: 'BAD_REQUEST', message: "scope must be 'read' or 'write'" },
+      });
+      return;
+    }
+    if (!name || name.length > 100) {
+      res.status(400).json({
+        error: { code: 'BAD_REQUEST', message: 'name is required (at most 100 characters)' },
+      });
+      return;
+    }
+    // Kunci berumur panjang: access token curian saja tidak boleh cukup.
+    const verified = await requirePassword(req, res, body.password);
+    if (!verified) return;
+    try {
+      const { info, key } = createPersonalKey(verified.db, verified.user.id, { name, scope });
+      res.status(201).json({ apiKey: info, key });
+    } catch (err) {
+      if (!(err instanceof PersonalKeyLimitError)) throw err;
+      res.status(400).json({ error: { code: 'API_KEY_LIMIT', message: err.message } });
+    }
+  });
+
+  router.get('/api/p/:pid/auth/api-keys', async (req, res) => {
+    const session = await requireSession(req, res);
+    if (session) res.json({ keys: listPersonalKeys(session.db, session.user.id) });
+  });
+
+  router.delete('/api/p/:pid/auth/api-keys/:keyId', async (req, res) => {
+    const session = await requireSession(req, res);
+    if (!session) return;
+    if (!revokePersonalKey(session.db, session.user.id, req.params.keyId)) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'API key not found' } });
+      return;
+    }
     res.json({ success: true });
   });
 
