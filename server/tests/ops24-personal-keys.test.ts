@@ -217,3 +217,29 @@ test('Ops-24: paling banyak 20 kunci per akun', async () => {
   await resetAllRateLimits();
   assert.equal((await makeKey(a.token)).body.error.code, 'API_KEY_LIMIT');
 });
+
+test('Ops-24: kunci mengenali dan mencabut dirinya sendiri', async () => {
+  const a = await account();
+  const first = (await makeKey(a.token)).body;
+  const second = (await makeKey(a.token, 'write')).body;
+  const current = `${project}/auth/api-keys/current`;
+
+  const seen = await call('GET', current, undefined, first.key);
+  assert.equal(seen.status, 200);
+  assert.equal(seen.body.apiKey.id, first.apiKey.id);
+  assert.equal(seen.body.apiKey.scope, 'read');
+  assert.equal(JSON.stringify(seen.body).includes(first.key), false, 'kunci lengkap tidak pernah dikirim');
+
+  // Sesi biasa, kunci palsu, dan tanpa kunci ditolak.
+  for (const token of [a.token, `${first.key}0`, undefined]) {
+    assert.equal((await call('GET', current, undefined, token)).status, 401);
+    assert.equal((await call('DELETE', current, undefined, token)).status, 401);
+  }
+
+  // Kunci baca pun boleh mencabut dirinya, dan hanya dirinya.
+  assert.equal((await call('DELETE', current, undefined, first.key)).status, 200);
+  assert.equal((await call('GET', notes(), undefined, first.key)).status, 401);
+  assert.equal((await call('GET', notes(), undefined, second.key)).status, 200);
+  const left = await call('GET', `${project}/auth/api-keys`, undefined, a.token);
+  assert.deepEqual(left.body.keys.map((k: any) => k.id), [second.apiKey.id]);
+});

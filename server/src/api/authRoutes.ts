@@ -37,11 +37,12 @@ import {
 import { validatePasswordStrength } from '../auth/password.js';
 import { verifyToken } from '../auth/jwt.js';
 import { verifyProjectUserToken } from '../auth/projectUserToken.js';
-import { ApiKeyError } from '../auth/apiKeys.js';
+import { ApiKeyError, type ApiKeyInfo } from '../auth/apiKeys.js';
 import {
   createPersonalKey,
   extractPersonalKey,
   listPersonalKeys,
+  currentPersonalKey,
   resolvePersonalKey,
   revokePersonalKey,
   PersonalKeyLimitError,
@@ -680,6 +681,41 @@ export function createProjectAuthRouter(): Router {
     const session = await requireSession(req, res);
     if (session) res.json({ keys: listPersonalKeys(session.db, session.user.id) });
   });
+
+  // GET    /api/p/:pid/auth/api-keys/current → keterangan kunci yang dipakai
+  // DELETE /api/p/:pid/auth/api-keys/current → kunci mencabut dirinya sendiri
+  // Supaya aplikasi yang diputus tidak meninggalkan kunci yang masih berlaku,
+  // walau ia tidak punya sesi pemiliknya.
+  const withCurrentKey =
+    (run: (db: DatabaseSync, current: { userId: string; info: ApiKeyInfo }, res: ForgeResponse) => void) =>
+    async (req: ForgeRequest, res: ForgeResponse) => {
+      const db = getAuthDb(req.params.pid);
+      const key = extractPersonalKey(req.headers);
+      if (!db || !key) {
+        const [status, code, message] = db
+          ? [401, 'UNAUTHORIZED', 'A personal API key is required']
+          : [404, 'NOT_FOUND', 'Project not found'];
+        res.status(status as number).json({ error: { code, message } });
+        return;
+      }
+      try {
+        run(db, await currentPersonalKey(db, key, req.params.pid), res);
+      } catch (err) {
+        if (!(err instanceof ApiKeyError)) throw err;
+        res.status(err.status).json({ error: { code: err.code, message: err.message } });
+      }
+    };
+  router.get(
+    '/api/p/:pid/auth/api-keys/current',
+    withCurrentKey((_db, { info }, res) => res.json({ apiKey: info }))
+  );
+  router.delete(
+    '/api/p/:pid/auth/api-keys/current',
+    withCurrentKey((db, { userId, info }, res) => {
+      revokePersonalKey(db, userId, info.id);
+      res.json({ success: true });
+    })
+  );
 
   router.delete('/api/p/:pid/auth/api-keys/:keyId', async (req, res) => {
     const session = await requireSession(req, res);

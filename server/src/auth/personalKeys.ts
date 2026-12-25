@@ -114,6 +114,19 @@ export function extractPersonalKey(headers: Record<string, unknown>): string | n
   return null;
 }
 
+/** Kunci yang sedang dipakai, beserta pemiliknya. */
+export async function currentPersonalKey(
+  db: DatabaseSync,
+  key: string,
+  pid: string
+): Promise<{ userId: string; info: ApiKeyInfo }> {
+  const { id: userId } = await resolvePersonalKey(db, key, { pid });
+  const row = db
+    .prepare(`SELECT * FROM ${PERSONAL_KEYS_TABLE} WHERE key_hash = ?`)
+    .get(hashKey(key)) as unknown as KeyRow;
+  return { userId, info: mergeKeyUsage(rowToInfo(row)) };
+}
+
 /**
  * Pemilik kunci, atau ApiKeyError. Status akun dibaca di setiap request, jadi
  * akun yang dinonaktifkan langsung kehilangan akses.

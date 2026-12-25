@@ -163,10 +163,12 @@ A personal key acts as the user who created it, and API Rules still apply. Use o
 | `POST /api/p/:pid/auth/api-keys` with `{ "name", "scope", "password" }` | `201` with `{ "apiKey", "key" }`. The full key is shown only once. |
 | `GET /api/p/:pid/auth/api-keys` | `{ "keys": [...] }`, with usage but without the keys themselves. |
 | `DELETE /api/p/:pid/auth/api-keys/:keyId` | Revokes the key immediately. |
+| `GET /api/p/:pid/auth/api-keys/current` | `{ "apiKey" }`: the key that makes the request. |
+| `DELETE /api/p/:pid/auth/api-keys/current` | The key revokes itself. |
 
-* These three endpoints need a signed-in session. A key cannot create, list or revoke keys.
+* The first three endpoints need a signed-in session. A key cannot create or list keys, or revoke other keys. The `current` endpoints are called with the key itself.
 * `scope` is `read` (default) or `write`. Creating a key requires the account's current password.
-* Keys work on records, batches, files and `GET /auth/me`. They do **not** work on other `/auth/*` endpoints, functions or realtime.
+* Keys work on records, batches, files and `GET /auth/me`. Apart from `current` above, they do **not** work on other `/auth/*` endpoints, functions or realtime.
 * All of a user's keys are revoked when their password is changed or reset. Keys of a disabled account stop working.
 * Limits: 20 keys per account, 300 requests per minute per key.
 
