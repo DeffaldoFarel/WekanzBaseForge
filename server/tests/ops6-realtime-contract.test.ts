@@ -384,6 +384,45 @@ test('Ops-6: fail-safe delete — TIDAK bocor ke user lain & anonymous', async (
   assert.equal(anon.sse.events.filter((e) => e.event === 'PB_DELETE').length, 0, 'anonymous TIDAK boleh menerima delete (dulu bocor)');
 });
 
+test('Ops-6: delete record dengan kolom bool tetap sampai ke pemiliknya', async () => {
+  // Boolean JS tidak bisa di-bind oleh node:sqlite. Dulu evaluasi rule-nya
+  // gagal diam-diam, jadi delete di collection yang punya kolom bool hilang.
+  await http('POST', `/api/admin/projects/${pid}/collections`, {
+    name: 'flags',
+    fields: [
+      { name: 'user', type: 'text', required: true },
+      { name: 'done', type: 'bool' },
+    ],
+  }, adminToken);
+  await http('PATCH', `/api/admin/projects/${pid}/collections/flags/rules`, {
+    listRule: `${OWN} && done = true`,
+    viewRule: OWN,
+    createRule: OWN,
+    updateRule: OWN,
+    deleteRule: OWN,
+  }, adminToken);
+  const a = await connectAnonymous();
+  await bulkSync(a.clientId, ['flags/*'], tokenA);
+  const b = await connectAnonymous();
+  await bulkSync(b.clientId, ['flags/*'], tokenB);
+  await sleep(200);
+
+  const ids: string[] = [];
+  for (const done of [true, false]) {
+    const made = await http('POST', `/api/p/${pid}/collections/flags/records`, { user: userAId, done }, tokenA);
+    ids.push(made.data.record.id);
+    await http('DELETE', `/api/p/${pid}/collections/flags/records/${made.data.record.id}`, undefined, tokenA);
+  }
+  await sleep(500);
+  a.sse.req.destroy();
+  b.sse.req.destroy();
+
+  const deleted = (sse: typeof a.sse) =>
+    sse.events.filter((e) => e.event === 'PB_DELETE').map((e) => e.data.record.id);
+  assert.deepEqual(deleted(a.sse), [ids[0]], 'hanya yang lolos rule (done = true)');
+  assert.deepEqual(deleted(b.sse), [], 'user lain tetap tidak menerima');
+});
+
 test('Ops-6: delete di collection publik tetap broadcast ke semua (regresi over-blocking)', async () => {
   // Rule publik: siapa pun boleh list → event untuk semua subscriber
   await http('PATCH', `/api/admin/projects/${pid}/collections/posts/rules`, { listRule: '' }, adminToken);

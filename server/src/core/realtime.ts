@@ -413,7 +413,9 @@ class RealtimeHub {
       const v = record[col];
       if (v === null || v === undefined) values.push(null);
       else if (typeof v === 'object') values.push(JSON.stringify(v));
-      else if (typeof v === 'boolean' || typeof v === 'number') values.push(v);
+      // node:sqlite menolak boolean JS; di tabel pun tersimpan sebagai 1/0
+      else if (typeof v === 'boolean') values.push(v ? 1 : 0);
+      else if (typeof v === 'number') values.push(v);
       else values.push(String(v));
     }
     return { sql: `SELECT ${parts.join(', ')}`, values };
