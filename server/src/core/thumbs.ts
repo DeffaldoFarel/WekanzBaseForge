@@ -13,6 +13,9 @@
 // diminta, lalu cache di disk: thumbs_<filename>/<size>_<filename>
 // Request berikutnya → baca cache (cepat, tanpa proses gambar).
 //
+//   &format=jpeg    → hasil JPEG untuk semua jenis gambar, jauh lebih kecil
+//                     daripada PNG untuk foto dan tangkapan layar
+//
 // Sharp = native dependency (prebuilt binaries, tanpa compile).
 // ============================================================================
 
@@ -51,6 +54,22 @@ export function isThumbable(filename: string): boolean {
   return IMAGE_EXTS.has(filename.slice(dot).toLowerCase());
 }
 
+// ─── Jenis hasil ────────────────────────────────────────────────────────────
+// Hanya JPEG yang tetap JPEG; GIF & WebP menjadi PNG. Content-Type HARUS dari
+// sini, bukan dari ekstensi file aslinya.
+
+export type ThumbFormat = 'jpeg';
+
+export function parseThumbFormat(raw: string | null): ThumbFormat | undefined {
+  if (!raw) return undefined;
+  if (raw === 'jpeg') return raw;
+  throw new Error(`Invalid thumb format: '${raw}' (only jpeg can be requested)`);
+}
+
+export function thumbMime(filename: string, format?: ThumbFormat): 'image/jpeg' | 'image/png' {
+  return format === 'jpeg' || /\.jpe?g$/i.test(filename) ? 'image/jpeg' : 'image/png';
+}
+
 // ─── Generate atau ambil dari cache ─────────────────────────────────────────
 // Returns: Buffer thumbnail. Lempar Error dengan pesan ramah jika gagal.
 
@@ -61,7 +80,8 @@ export async function getThumb(
   sizeSpec: string,
   originalBytes: Buffer,
   /** Bucket: exact persisted physical pointer, different on each overwrite. */
-  cacheVersion?: string
+  cacheVersion?: string,
+  format?: ThumbFormat
 ): Promise<Buffer> {
   const size = parseThumbSize(sizeSpec);
   if (!size) {
@@ -81,7 +101,7 @@ export async function getThumb(
     ? crypto.createHash('sha256').update(`${recordId}\0${cacheVersion}`).digest('hex')
     : null;
   const thumbDir = path.join(dir, cacheKey ? `thumbs_bucket_${cacheKey}` : `thumbs_${filename}`);
-  const thumbPath = path.join(thumbDir, `${sizeSpec}_${filename}`);
+  const thumbPath = path.join(thumbDir, `${sizeSpec}${format ? `_${format}` : ''}_${filename}`);
 
   // Cache hit? → langsung balikin (tanpa proses gambar!)
   try {
@@ -91,7 +111,9 @@ export async function getThumb(
   }
 
   // ── Generate dengan Sharp ──
-  let pipeline = sharp(originalBytes, { failOn: 'none' });
+  // Foto ponsel sering disimpan miring dengan catatan arah di EXIF. Catatan itu
+  // hilang di hasilnya, jadi gambarnya harus diputar dulu.
+  let pipeline = sharp(originalBytes, { failOn: 'none' }).rotate();
   const { width, height, mode } = size;
 
   if (mode === 'f') {
@@ -119,10 +141,11 @@ export async function getThumb(
   }
 
   // PocketBase menyimpan webp thumbs sebagai PNG — ikuti saja (kompatibilitas)
-  const outputExt = path.extname(filename).toLowerCase();
-  const outType = outputExt === '.jpg' || outputExt === '.jpeg' ? 'jpeg' : 'png';
+  // JPEG tidak mengenal transparansi; tanpa flatten latarnya menjadi hitam.
   const outBuffer =
-    outType === 'jpeg' ? await pipeline.jpeg({ quality: 80 }).toBuffer() : await pipeline.png().toBuffer();
+    thumbMime(filename, format) === 'image/jpeg'
+      ? await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: 80 }).toBuffer()
+      : await pipeline.png().toBuffer();
 
   // ── Simpan cache (async, fire-and-forget tidak aman utk race — pakai await) ──
   await fs.promises.mkdir(thumbDir, { recursive: true });

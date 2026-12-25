@@ -28,7 +28,7 @@ import {
   bucketFileUrl,
 } from '../core/bucketStorage.js';
 import { parseMultipart } from '../core/multipart.js';
-import { getThumb, isThumbable } from '../core/thumbs.js';
+import { getThumb, isThumbable, parseThumbFormat, thumbMime } from '../core/thumbs.js';
 import { assertStorageQuota, StorageQuotaExceededError } from '../core/storageQuota.js'; // AUD-4-04
 
 // AUD-4-02: MIME untuk SERVING ditentukan WHITELIST EKSTENSI — sama disiplin
@@ -219,7 +219,7 @@ export function createBucketRouter(): Router {
         return;
       }
 
-      const mime = mimeFor(result.info.filename); // AUD-4-02: whitelist ekstensi — bukan metadata client
+      let mime = mimeFor(result.info.filename); // AUD-4-02: whitelist ekstensi — bukan metadata client
 
       // M35+M14b: ?thumb=WxH — grid storage meminta thumbnail untuk SETIAP
       // file gambar. Endpoint ini dulu MENGABAIKAN thumb dan mengirim file
@@ -237,8 +237,10 @@ export function createBucketRouter(): Router {
           return;
         }
         try {
+          const format = parseThumbFormat(req.query.get('format'));
           serveData = await getThumb(req.params.pid, result.info.fileId, result.info.filename,
-            thumbSpec, result.data, result.info.storedName);
+            thumbSpec, result.data, result.info.storedName, format);
+          mime = thumbMime(result.info.filename, format);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Failed to generate thumbnail';
           res.status(400).json({ error: { code: 'BAD_REQUEST', message } });

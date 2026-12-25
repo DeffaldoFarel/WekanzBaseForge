@@ -22,7 +22,7 @@ import { verifyProjectUserToken } from '../auth/projectUserToken.js';
 import { extractApiKey, resolveApiKey, ApiKeyError } from '../auth/apiKeys.js'; // M26
 import { extractPersonalKey, resolvePersonalKey } from '../auth/personalKeys.js'; // Ops-24
 import { requireAdmin, validateToken } from '../platform/adminAuth.js';
-import { getThumb, isThumbable } from '../core/thumbs.js';
+import { getThumb, isThumbable, parseThumbFormat, thumbMime } from '../core/thumbs.js';
 
 // ─── Whitelist ekstensi → MIME ───────────────────────────────────────────────
 // Sengaja TIDAK ada .html/.svg/.js — ekstensi aktif selalu jadi download.
@@ -137,6 +137,7 @@ export function createStorageRouter(): Router {
       // ── M14b: ?thumb=WxH → generate/ambil thumbnail (lazy + cache) ──
       const thumbSpec = req.query.get('thumb');
       let serveData = data;
+      let mime = mimeFor(filename);
       if (thumbSpec) {
         if (!isThumbable(filename)) {
           res.status(400).json({
@@ -145,7 +146,9 @@ export function createStorageRouter(): Router {
           return;
         }
         try {
-          serveData = await getThumb(pid, rid, filename, thumbSpec, data);
+          const format = parseThumbFormat(req.query.get('format'));
+          serveData = await getThumb(pid, rid, filename, thumbSpec, data, undefined, format);
+          mime = thumbMime(filename, format);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Gagal membuat thumbnail';
           res.status(400).json({ error: { code: 'BAD_REQUEST', message } });
@@ -153,7 +156,6 @@ export function createStorageRouter(): Router {
         }
       }
 
-      const mime = mimeFor(filename);
       res.raw.setHeader('Content-Type', mime);
       res.raw.setHeader('Content-Length', String(serveData.length));
       // AUD-4-03: file ini mengikuti viewRule collection — bisa berisi konten

@@ -16,7 +16,7 @@ import path from 'node:path';
 import os from 'node:os';
 import sharp from 'sharp';
 
-import { parseThumbSize, isThumbable, getThumb, deleteThumbs } from '../src/core/thumbs.js';
+import { parseThumbSize, isThumbable, getThumb, deleteThumbs, parseThumbFormat, thumbMime } from '../src/core/thumbs.js';
 
 const TEST_DIR = path.join(os.tmpdir(), 'baseforge-m14b-tests');
 process.env.STORAGE_DIR = path.join(TEST_DIR, `storage-${Date.now()}`);
@@ -130,6 +130,36 @@ describe('M14b: getThumb (lazy generate + cache)', () => {
     const secondColor = await sharp(second).raw().toBuffer({ resolveWithObject: true });
     assert.ok(firstColor.data[0] > firstColor.data[2]);
     assert.ok(secondColor.data[2] > secondColor.data[0]);
+  });
+
+  test('foto ponsel yang disimpan miring ikut diputar', async () => {
+    // Disimpan 200x100, tetapi harus ditampilkan tegak (EXIF orientation 6).
+    const photo = await sharp(await makeTestImage(200, 100)).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    const thumb = await getThumb('projR', 'rec4', 'phone.jpg', '100x100f', photo);
+    assert.deepEqual(await imageSize(thumb), { width: 50, height: 100 });
+  });
+
+  test('format=jpeg → JPEG dengan cache sendiri, bagian tembus pandang menjadi putih', async () => {
+    const clear = await sharp({
+      create: { width: 80, height: 80, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
+    }).png().toBuffer();
+    const png = await getThumb('projF', 'rec5', 'shot.png', '40x40f', clear);
+    const jpeg = await getThumb('projF', 'rec5', 'shot.png', '40x40f', clear, undefined, 'jpeg');
+    assert.equal((await sharp(png).metadata()).format, 'png');
+    assert.equal((await sharp(jpeg).metadata()).format, 'jpeg');
+    assert.ok((await sharp(jpeg).raw().toBuffer())[0] > 250);
+  });
+
+  test('thumbMime sama dengan isi yang benar-benar dihasilkan', async () => {
+    const img = await makeTestImage(80, 80);
+    for (const ext of ['jpg', 'png', 'gif', 'webp'] as const) {
+      const original = await sharp(img).toFormat(ext).toBuffer();
+      const thumb = await getThumb('projM', 'rec6', `a.${ext}`, '40x40f', original);
+      assert.equal(`image/${(await sharp(thumb).metadata()).format}`, thumbMime(`a.${ext}`));
+    }
+    assert.equal(thumbMime('a.webp', 'jpeg'), 'image/jpeg');
+    assert.equal(parseThumbFormat(null), undefined);
+    assert.throws(() => parseThumbFormat('svg'), /only jpeg/);
   });
 
   test('M14b: file non-gambar → error ramah (bukan crash)', async () => {

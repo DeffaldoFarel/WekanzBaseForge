@@ -537,6 +537,8 @@ For image files, add `?thumb` to get a thumbnail that is generated on first requ
 | `0x200` | 200 px tall, proportional width. |
 | `200x200f` | Fit inside a 200×200 px box without cropping. |
 
+Photos are turned upright using their EXIF orientation. JPEG images stay JPEG and other types become PNG. Add `&format=jpeg` to get a JPEG for any type, which is much smaller for photos and screenshots.
+
 ---
 
 ## 5. Vector Search
