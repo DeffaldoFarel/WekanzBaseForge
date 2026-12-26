@@ -60,12 +60,13 @@ export interface DbCallOptions {
   collection: string;
   id?: string;
   data?: Record<string, unknown>;
-  /** list: filter M04, sort, page, perPage, expand */
+  /** list: filter M04, sort, page, perPage, expand, fields */
   filter?: string;
   sort?: string;
   page?: number;
   perPage?: number;
   expand?: string;
+  fields?: string;
 }
 
 export interface DbSandboxContext {
@@ -183,6 +184,7 @@ export async function sandboxedDbCall(
         filter: opts.filter,
         sort: opts.sort,
         expand: opts.expand,
+        fields: opts.fields,
       });
     }
 

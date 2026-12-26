@@ -37,6 +37,7 @@ export class RecordService extends BaseService {
       filter: options.filter,
       search: options.search,
       expand: options.expand,
+      fields: options.fields,
     };
 
     return this.request<ListResult<T>>(this.basePath, {

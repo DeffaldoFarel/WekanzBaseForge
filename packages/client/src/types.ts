@@ -98,6 +98,8 @@ export interface ListOptions {
   filter?: string;
   search?: string;
   expand?: string;
+  /** Hanya field ini yang dikirim, misalnya `title,updated`; `id` selalu ikut. */
+  fields?: string;
   headers?: Record<string, string>;
 }
 

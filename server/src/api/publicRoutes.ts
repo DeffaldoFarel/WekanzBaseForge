@@ -246,6 +246,7 @@ export function createPublicRouter(): Router {
       const result = listRecords(db, req.params.name, {
         filter: req.query.get('filter') ?? undefined,
         sort: req.query.get('sort') ?? undefined,
+        fields: req.query.get('fields') ?? undefined,
         expand: req.query.get('expand') ?? undefined, // M19
         page: req.query.get('page') ? parseInt(req.query.get('page')!, 10) : 1,
         perPage: req.query.get('perPage') ? parseInt(req.query.get('perPage')!, 10) : 20,

@@ -202,7 +202,7 @@ const RUNTIME_PRELUDE = `
   var $db = {
     collection: function(name) {
       return {
-        list:   function(o) { o = o || {}; return __dbCall({ op: 'list', collection: name, filter: o.filter, sort: o.sort, page: o.page, perPage: o.perPage, expand: o.expand }); },
+        list:   function(o) { o = o || {}; return __dbCall({ op: 'list', collection: name, filter: o.filter, sort: o.sort, page: o.page, perPage: o.perPage, expand: o.expand, fields: o.fields }); },
         get:    function(id, o) { o = o || {}; return __dbCall({ op: 'get', collection: name, id: id, expand: o.expand }); },
         create: function(data) { return __dbCall({ op: 'create', collection: name, data: data }); },
         update: function(id, data) { return __dbCall({ op: 'update', collection: name, id: id, data: data }); },

@@ -349,6 +349,7 @@ Generic CRUD operations for every collection. For end users and anonymous caller
 | `filter` | Filter expression (see [Filter syntax](#3-filter-syntax)). |
 | `search` | Full-text search (FTS5) on fields marked `fulltext`. |
 | `expand` | Relations to load along with the records. Examples: `user` or `user,author.profile`. |
+| `fields` | Only return these fields, for example `title,updated`. `id` and an expanded relation are always included. An unknown field returns `400`. Default: all fields. |
 
 `200 OK` response:
 

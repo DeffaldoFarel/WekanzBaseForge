@@ -312,6 +312,7 @@ export function createDatabaseRouter(): Router {
         filter: req.query.get('filter') ?? undefined,
         sort: req.query.get('sort') ?? undefined,
         search: req.query.get('search') ?? undefined,
+        fields: req.query.get('fields') ?? undefined,
         expand: req.query.get('expand') ?? undefined,
         page: req.query.get('page') ? parseInt(req.query.get('page')!, 10) : 1,
         perPage: req.query.get('perPage') ? parseInt(req.query.get('perPage')!, 10) : 20,

@@ -128,6 +128,8 @@ export interface ListOptions {
   // Sebelum M19 route MENGIRIM opsi ini tetapi ListOptions tidak memilikinya,
   // sehingga dibuang diam-diam — klien dapat 200 tanpa key `expand`.
   expand?: string;
+  /** Hanya field ini yang dibaca dan dikirim ('title,updated'); `id` selalu ikut. */
+  fields?: string;
 }
 
 export interface ListResult {
@@ -1385,9 +1387,14 @@ export function listRecords(
   const totalPages = Math.max(1, Math.ceil(totalItems / perPage));
 
   // ── Ambil halaman yang diminta ──
+  // Field yang tidak diminta tidak dibaca sama sekali, jadi field yang besar
+  // (json, text) tidak di-parse lalu dikirim percuma.
+  const columnsSql = selectedColumns(options.fields, options.expand, meta)
+    .map((name) => `"${collection}".${name}`)
+    .join(', ');
   const offset = (page - 1) * perPage;
   const rows = db
-    .prepare(`SELECT "${collection}".* FROM ${fromClause} ${whereSqlFts} ${orderSql} LIMIT ? OFFSET ?`)
+    .prepare(`SELECT ${columnsSql} FROM ${fromClause} ${whereSqlFts} ${orderSql} LIMIT ? OFFSET ?`)
     .all(...([...params, ...searchParams, perPage, offset] as never[])) as Record<string, unknown>[];
 
   // ── M19: expand relasi (D2/D6) ──
@@ -1408,6 +1415,32 @@ export function listRecords(
     totalPages,
     items,
   };
+}
+
+// ─── Helper: 'title,updated' → kolom SELECT ─────────────────────────────────
+// Nama divalidasi terhadap skema (tidak bisa disisipi SQL). Tanpa `fields`,
+// semua kolom.
+
+function selectedColumns(
+  fields: string | undefined,
+  expand: string | undefined,
+  meta: CollectionMeta
+): string[] {
+  const names = (fields ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0) return ['*'];
+  const isView = meta.type === 'view';
+  const valid = new Set(meta.fields.map((f) => f.name));
+  if (!isView) for (const name of ['id', 'created', 'updated']) valid.add(name);
+  for (const name of names) {
+    if (!valid.has(name)) {
+      throw new Error(`Field '${name}' does not exist in collection '${meta.name}'`);
+    }
+  }
+  // Relasi yang di-expand dibaca dari kolomnya sendiri.
+  const relation = expand?.trim().split('.')[0];
+  const wanted = new Set(valid.has('id') ? ['id', ...names] : names);
+  if (relation && valid.has(relation)) wanted.add(relation);
+  return [...wanted].map((name) => `"${name}"`);
 }
 
 function positiveInt(value: number | undefined, fallback: number): number {
